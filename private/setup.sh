@@ -3,6 +3,7 @@ set -eu
 cd /usr/local/lib/coto
 chmod 755 /usr/local/lib/coto
 find /usr/local/lib/coto -maxdepth 1 -type f -exec chmod 644 {} +
+sh /usr/local/lib/coto/guard-install.sh
 id coto-status >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin coto-status
 if ! test -x /usr/sbin/nginx; then
  systemctl mask nginx.service
@@ -55,7 +56,6 @@ fi
 )
 python3 safari.py init
 nginx -t -c /usr/local/lib/coto/safari-nginx.conf
-nft -c -f guard.nft
 nginx -t -c /usr/local/lib/coto/nginx.conf
 # Account for IP traffic on the node's applications and network daemons.
 while read -r unit; do
@@ -65,8 +65,7 @@ install -d -m0750 -o coto-usage -g www-data /var/lib/coto-usage
 install -d -m0700 -o coto-meter -g www-data /var/lib/coto-meter
 command -v iw >/dev/null || apt-get -y --no-install-recommends install iw
 systemctl daemon-reload
-systemctl enable --now coto-guard.service linbpq.service coto-web.service coto-status.service
-nft -f guard.nft
+systemctl enable --now linbpq.service coto-web.service coto-status.service
 systemctl enable --now coto-password.socket coto-telnet.socket coto-safari coto-profiles coto-radio coto-network
 systemctl enable --now coto-meter.service coto-usage.socket
 systemctl restart coto-web.service

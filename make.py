@@ -111,7 +111,11 @@ sed -i '/^\\[publish\\]$/a publish-aaaa-on-ipv4=no' /etc/avahi/avahi-daemon.conf
 systemctl restart avahi-daemon
 raspi-config nonint do_wifi_country US || true
 rfkill unblock wifi || true
-systemctl enable --now ssh
+if command -v nft >/dev/null; then
+    install -d -m 0755 /usr/local/lib/coto
+    tar xzf /opt/coto/private.tgz -C /usr/local/lib/coto guard.nft coto-guard.service guard-install.sh
+    sh /usr/local/lib/coto/guard-install.sh || echo 'Guard failed. Setup will retry before enabling SSH.'
+fi
 systemctl enable --now coto-portal.service
 """.replace('BUILD_ID',build).replace('HASH',sha('work/coto.tgz'))
 config=dict(hostname='coto',manage_etc_hosts=True,timezone='America/Los_Angeles',ssh_pwauth=False,disable_root=True,users=[dict(name='coto',groups=['sudo','audio','gpio','spi','netdev'],shell='/bin/bash',lock_passwd=True,sudo=['ALL=(ALL) NOPASSWD:ALL'],ssh_authorized_keys=[P('outputs/COTO-login.pub').read_text().strip()])],write_files=[dict(path='/usr/local/sbin/coto-init',permissions='0700',content=init)],runcmd=[['/bin/sh','/usr/local/sbin/coto-init']])

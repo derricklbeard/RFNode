@@ -4,7 +4,10 @@ umask 077
 cd /etc/wireguard
 test ! -e wg44.conf || { echo 'Existing wg44.conf preserved';exit 1; }
 systemctl is-active --quiet coto-guard
-nft list chain inet coto private_input | grep -q 'iifname "wg44" drop'
+input=$(nft list chain inet coto private_input)
+printf '%s\n' "$input" | grep -q 'policy drop;'
+printf '%s\n' "$input" | grep -q 'iifname "wg44" drop'
+nft list chain inet coto private_forward | grep -q 'policy drop;'
 IFS= read -r key
 printf '%s\n' "$key" | wg pubkey >/dev/null
 case "$key" in *[!A-Za-z0-9+/=]*|'') exit 1;; esac

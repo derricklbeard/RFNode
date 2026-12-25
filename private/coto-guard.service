@@ -1,10 +1,15 @@
 [Unit]
-Description=COTO private port firewall
-After=nftables.service
-Before=linbpq.service coto-web.service
+Description=COTO default-deny input and forwarding firewall
+DefaultDependencies=no
+Wants=network-pre.target
+After=local-fs.target nftables.service
+Before=network-pre.target ssh.service linbpq.service coto-web.service shutdown.target
+Conflicts=shutdown.target
 [Service]
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/usr/sbin/nft -f /usr/local/lib/coto/guard.nft
+ExecReload=/usr/sbin/nft -f /usr/local/lib/coto/guard.nft
 [Install]
 WantedBy=multi-user.target
+RequiredBy=ssh.service

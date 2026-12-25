@@ -42,3 +42,37 @@ Run `python3 -B test_recovery.py -v` from the checkout with Python 3.11+ and
 OpenSSL available. The tests use temporary directories, synthetic backups and
 certificates, and simulated service calls. They require no radio, node or deployment
 credentials.
+
+## Build 29 firewall
+
+The `inet coto` table drops unmatched input and all forwarded traffic. The node
+terminates its own tunnels and relays services locally. The setup hotspot does
+not share Internet access. Outbound connections and their replies are allowed,
+with the existing 44Net source-address restriction. USB host and serial maintenance
+do not use a network exception.
+
+| Ingress | Allowed use |
+| --- | --- |
+| Loopback | Local LinBPQ, modem, map and proxy connections |
+| wlan0 on 192.168.4.0/22 | SSH and HTTPS with both endpoints on the trusted subnet, plus IPv4 mDNS |
+| wlan0 on the setup AP | DHCP broadcasts and renewals, DNS and HTTP at 192.168.50.1 |
+| wlan0 uplink | DHCP, IPv6 discovery, multicast membership, network errors and replies to outbound traffic. No extra cellular admin ports |
+| wg0 | SSH and HTTPS from 10.77.0.0/24 to 10.77.0.1 |
+| wg44 at 44.27.141.173 | Public HTTP 80, approved Telnet 8010, certificate-protected HTTPS 443 via redirects, AXUDP 10093/UDP and phone VPN 51820/UDP |
+
+Public status, Telnet and AXUDP still depend on service settings and approved
+accounts or peers. Direct connections to the redirect targets are denied.
+The guard replaces only its own table atomically, leaving traffic accounting
+and NetworkManager tables intact.
+
+First boot loads the guard before enabling SSH when nftables is already present.
+Otherwise SSH waits for the clock-gated installer to supply nftables and load the
+guard. The setup portal can start during this interval. Subsequent boots order
+the guard before network startup. The SSH service requires a successful guard.
+
+For a packet-level regression test use a disposable Linux VM with **no network
+adapter**, Python 3.12+, iproute2, nftables, network namespaces and veth support.
+Run `python3 -B test_guard.py` as root inside that VM. The test refuses a
+connected host and uses two new network namespaces with fake interfaces.
+It tests kernel packet delivery and filtering, without starting COTO services
+or using station credentials.

@@ -1,5 +1,7 @@
-table inet coto
-flush table inet coto
+# Replace only our table in one transaction. A flush retains the named
+# Telnet meter, which prevents the next load from recreating it.
+add table inet coto
+delete table inet coto
 table inet coto {
  chain safari_prerouting {
   type nat hook prerouting priority dstnat; policy accept;
@@ -7,9 +9,17 @@ table inet coto {
   iifname "wg44" ip daddr 44.27.141.173 tcp dport 8010 redirect to :18010
   iifname "wg44" ip daddr 44.27.141.173 tcp dport 443 redirect to :8443
  }
+ # COTO terminates the VPNs and relays application traffic locally.
+ # NetworkManager's setup AP is for provisioning, not Internet sharing.
+ chain private_forward {
+  type filter hook forward priority -5; policy drop;
+ }
  chain private_input {
-  type filter hook input priority -5; policy accept;
+  type filter hook input priority -5; policy drop;
   iifname "lo" accept
+
+  # Keep the public relays behind the original-port redirects. Apply the
+  # AXUDP limit even when an outbound datagram has created conntrack state.
   iifname "wg44" tcp dport 8443 ct original proto-dst 443 accept
   iifname "wg44" tcp dport 18080 ct original proto-dst 80 ct state new limit rate over 12/second burst 24 packets drop
   iifname "wg44" tcp dport 18080 ct original proto-dst 80 accept
@@ -17,17 +27,34 @@ table inet coto {
   iifname "wg44" tcp dport 18010 ct original proto-dst 8010 accept
   tcp dport { 8443,18010,18080 } drop
   iifname "wg44" ip daddr 44.27.141.173 udp dport 10093 limit rate 80/second burst 120 packets accept
-  udp dport { 81,10093,11093,12000-12007 } drop
+  udp dport 10093 drop
   iifname "wg44" ip daddr 44.27.141.173 udp dport 51820 accept
   iifname "wg44" ct state established,related accept
   iifname "wg44" drop
   iifname "wg0" ip saddr 10.77.0.0/24 ip daddr 10.77.0.1 tcp dport { 22,443 } accept
   iifname "wg0" drop
-  udp dport 51820 drop
-  tcp dport { 8000, 8001, 8002, 8004, 8005, 8300-8301, 8310-8311, 8601-8632, 8008, 8010, 8011, 8514-8564 } drop
-  iifname "wlan0" ip saddr 192.168.4.0/22 ip daddr 192.168.4.0/22 tcp dport 443 accept
-  iifname "wlan0" ip saddr 192.168.4.0/22 ip daddr 192.168.4.0/22 tcp dport 22 accept
-  tcp dport { 22,443 } drop
+
+  # Infrastructure Wi-Fi and cellular tethering. Return traffic includes
+  # DNS, NTP, package downloads, network KISS and the outer 44Net tunnel.
+  iifname "wlan0" ct state established,related accept
+  iifname "wlan0" meta nfproto ipv4 udp sport 67 udp dport 68 accept
+  iifname "wlan0" meta nfproto ipv6 udp sport 547 udp dport 546 accept
+  iifname "wlan0" ip protocol icmp icmp type { destination-unreachable, time-exceeded, parameter-problem } accept
+  iifname "wlan0" icmpv6 type { destination-unreachable, packet-too-big, time-exceeded, parameter-problem } accept
+  iifname "wlan0" ip6 hoplimit 255 icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert } accept
+  iifname "wlan0" ip6 saddr fe80::/10 ip6 hoplimit 255 icmpv6 type nd-router-advert accept
+  iifname "wlan0" ip6 saddr fe80::/10 ip6 hoplimit 1 icmpv6 type mld-listener-query accept
+
+  # NetworkManager shared mode uses DHCP broadcasts before a phone has an
+  # address. DNS and the HTTP onboarding form are confined to the AP.
+  iifname "wlan0" ip saddr { 0.0.0.0, 192.168.50.0/24 } ip daddr { 255.255.255.255, 192.168.50.255, 192.168.50.1 } udp sport 68 udp dport 67 accept
+  iifname "wlan0" ip saddr 192.168.50.0/24 ip daddr 192.168.50.1 udp dport 53 accept
+  iifname "wlan0" ip saddr 192.168.50.0/24 ip daddr 192.168.50.1 tcp dport { 53, 80 } accept
+
+  # Match the existing nginx/systemd trust boundary and IPv4 Avahi setup.
+  iifname "wlan0" ip protocol igmp ip ttl 1 accept
+  iifname "wlan0" ip saddr 192.168.4.0/22 ip daddr { 224.0.0.251, 192.168.4.0/22 } udp dport 5353 accept
+  iifname "wlan0" ip saddr 192.168.4.0/22 ip daddr 192.168.4.0/22 tcp dport { 22, 443 } accept
  }
  chain community_output {
   type filter hook output priority filter; policy accept;

@@ -1,0 +1,25 @@
+[Unit]
+Description=COTO LinBPQ node, BBS and Chat
+Requires=coto-guard.service
+After=coto-guard.service
+[Service]
+User=coto-bpq
+Group=coto-bpq
+StateDirectory=linbpq
+StateDirectoryMode=0750
+WorkingDirectory=/var/lib/linbpq
+ExecStart=/opt/k6spx-coto/bench1/linbpq
+Restart=always
+RestartSec=8
+KillSignal=SIGTERM
+TimeoutStopSec=35
+UMask=0027
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+IPAddressDeny=any
+IPAddressAllow=localhost
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,8 @@
+[Unit]
+Description=COTO Telnet administration socket
+[Socket]
+ListenStream=/run/coto-telnet.sock
+SocketMode=0660
+SocketGroup=www-data
+[Install]
+WantedBy=sockets.target

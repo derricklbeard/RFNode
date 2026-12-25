@@ -1,0 +1,226 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>COTO communication ports</title>
+<style>
+[hidden]{display:none!important}*{box-sizing:border-box}
+body{margin:0 auto;max-width:850px;background:#0b1820;color:#eef6f6;padding:28px 18px;font:17px system-ui}
+a,.ok{color:#76e6bf}small{color:#b2c8cf;font-size:13px}a:focus-visible,button:focus-visible,select:focus-visible{outline:2px solid currentColor}
+#manage-profiles{text-decoration:none;font-size:14px}
+#port-controls .bottom{margin-top:16px;justify-content:space-between}
+#port-controls #all-off{margin:0}
+#port-controls .radio-row:last-child{border-bottom:0}
+#port-controls .radio-row strong{color:var(--ice,#76e6bf);text-transform:uppercase;letter-spacing:.5px}
+#port-controls{padding:16px;margin:16px 0;min-width:0;container-type:inline-size}
+#port-controls .radio-row{display:grid;grid-template-columns:25% minmax(0,1fr);gap:12px;padding:14px 0;border-bottom:1px solid var(--c9eb7c2,#9eb7c2);align-items:baseline}
+#port-controls .radio-row strong,#port-controls small,#port-feedback{overflow-wrap:anywhere}
+#port-controls small{display:block;line-height:1.5}
+#port-controls .port-top,#port-controls .port-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+#port-controls .port-top{justify-content:space-between;margin:10px 0}
+#port-controls button,#port-controls select,#manage-profiles{font:inherit;font-size:15px;max-width:100%;color:var(--ceef6f6,#eef6f6);background:var(--c0b1820,#0b1820);border:1px solid var(--c9eb7c2,#9eb7c2);padding:8px 10px;min-height:39px;cursor:pointer}
+#port-controls select{display:block;width:100%;font-size:16px;margin:7px 0}
+#manage-profiles:hover,#port-controls button:enabled:hover,#port-controls .port-actions button:first-child:enabled{background:var(--c76e6bf,#76e6bf);color:var(--c0a2a29,#0a2a29)}
+#port-controls :is(button,select):disabled{opacity:.6;cursor:default}
+#port-feedback:not(:empty){margin-top:12px}
+#port-feedback{display:block;color:var(--c76e6bf,#76e6bf)}
+@container(max-width:520px){#port-controls .radio-row{grid-template-columns:minmax(0,1fr);gap:5px}}
+#availability{width:100%;border-collapse:collapse;table-layout:fixed;margin-top:12px}
+#availability th,#availability td{border-bottom:1px solid var(--c38515b,#38515b);padding:0;text-align:center;font:inherit;font-size:14px}
+#availability th:first-child{text-align:left;overflow-wrap:anywhere;padding:8px 3px}
+#availability td,#availability thead th:not(:first-child){width:18%}
+#availability label{display:grid;place-items:center;min-height:46px;margin:0;cursor:pointer}
+#availability input[type=checkbox]{appearance:auto;width:19px;height:19px;accent-color:var(--c76e6bf,#76e6bf);margin:0;cursor:pointer}
+#availability tr:hover{background:var(--c132a36,#132a36)}
+#service-note{margin:8px 0;display:block}
+</style>
+<a href="/">← COTO dashboard</a><h1>Communication ports</h1>
+<fieldset id="port-controls" disabled>
+<div class="port-top"><small id="port-count"></small><a href="/radios" id="manage-profiles" target="_blank" rel="noopener">Manage radio profiles ↗</a></div>
+<small>Choose a saved profile for each RF port. Each active radio needs its own interface.</small>
+<div id="port-list"></div>
+<div class="port-actions bottom"><button type="button" id="refresh-ports">Refresh</button><button type="button" id="all-off" hidden>Deactivate all radios</button></div>
+<h2>Service availability</h2>
+<small>Choose which local services accept connections through each port. These settings do not activate radios or open network access.</small>
+<table id="availability" aria-label="Service availability"><thead><tr><th>Port</th><th>Node</th><th>BBS</th><th>Chat</th></tr></thead><tbody id="services"></tbody></table>
+<div class="port-actions bottom"><button type="button" id="apply-services" disabled>Save services</button><button type="button" id="undo-services" disabled>Undo changes</button></div>
+<output role="status" id="service-note"></output>
+<small>Node controls the command prompt. BBS and Chat can accept direct calls independently. On Telnet, approved users can type an enabled service name. AXUDP routing stays separate.</small>
+</fieldset>
+<output id="port-feedback" role="status"></output>
+<script>
+let portData,requestPending=false,refreshTimer;
+const el=id=>document.getElementById(id),put=(id,v)=>el(id).textContent=v;
+const portPanel=el('port-controls');
+const serviceBody=el('services');
+let draft=null;
+function serviceTable(data){
+ const masks=data.services;
+ if(!masks){put('service-note','Refresh after the software update.');return}
+ if(draft&&JSON.stringify(portData.services)!==JSON.stringify(masks)){
+  draft=null;put('service-note','Service settings changed elsewhere. Review the latest values.');
+ }
+ serviceBody.replaceChildren();
+ for(const [n,mask] of Object.entries(draft||masks)){
+  const row=serviceBody.insertRow(),title=document.createElement('th');
+  title.scope='row';title.textContent=n+' · '+data.names[n];row.append(title);
+  ['Node','BBS','Chat'].forEach((service,i)=>{
+   const label=document.createElement('label'),box=document.createElement('input');
+   box.type='checkbox';box.checked=!!(mask&(1<<i));
+   box.setAttribute('aria-label',service+' on port '+n);
+   box.onchange=()=>{
+    draft??={...masks};
+    draft[n]^=1<<i;
+    if(JSON.stringify(draft)===JSON.stringify(masks))draft=null;
+    controls();put('service-note',draft?'Unsaved service changes.':'');
+   };
+   label.append(box);row.insertCell().append(label);
+  });
+ }
+ controls();
+}
+function controls(){el('apply-services').disabled=el('undo-services').disabled=!draft}
+el('undo-services').onclick=()=>{draft=null;serviceTable(portData);put('service-note','')};
+el('apply-services').onclick=()=>{if(draft)portRequest({action:'services',token:portData.test_token,services:draft})};
+function render(data,keepChoices){
+ serviceTable(data);
+ const previous=portData;
+ const saved=new Map();
+ if(keepChoices&&previous){
+  for(const pick of portPanel.querySelectorAll('select')){
+   const n=Number(pick.id.slice(5));
+   const active=d=>d.enabled.find(k=>d.profiles[k].rf_port===n);
+   if(active(data)===active(previous))saved.set(pick.id,pick.value);
+  }
+ }
+ portData=data;
+ el('port-list').replaceChildren();
+ put('port-count',data.enabled.length+' of '+Object.keys(data.kinds).length+' RF ports active');
+ el('all-off').hidden=!data.enabled.length;
+ for(let n=1;n<=6+data.station.extra_ports.length;n++){
+  const active=data.enabled.find(k=>data.profiles[k].rf_port===n);
+  addPort(data,n,data.names[n],active);
+ }
+ for(const [id,value] of saved){
+  const pick=el(id);
+  if(pick&&[...pick.options].some(o=>o.value===value&&!o.disabled)){
+   pick.value=value;pick.onchange();
+  }
+ }
+}
+async function portRequest(payload){
+ if(requestPending)return;
+ requestPending=true;
+ if(payload)put('port-feedback','Applying radio change…');
+ portPanel.disabled=true;
+ try{
+  const response=await fetch('/radio-api',payload?{method:'POST',headers:{'Content-Type':'application/json','X-COTO-Action':'radio'},body:JSON.stringify(payload)}:{cache:'no-store'});
+  const result=await response.json();
+  if(!response.ok)throw Error(result.error||'Check the selected radio and refresh.');
+  if(payload?.action==='services'){
+   draft=null;render(result,true);put('service-note','Services saved. Existing application sessions remain connected.');
+   put('port-feedback','');notifyRadios();liveStatus();return;
+  }
+  render(result,!payload);
+  if(payload){
+   put('port-feedback',payload.action==='restart'?'Modem restarting.':payload.action==='deactivate'?'Radio deactivated.':payload.name==='Network only'?'All radios deactivated.':payload.name+' activated. Check the link status above.');
+   notifyRadios();
+  }else put('port-feedback','');
+  liveStatus();
+ }catch(e){if(payload?.action==='services')put('service-note',e.message+' Refresh and review before saving.');put('port-feedback',e.message+' Refresh to check current settings.')}
+ finally{requestPending=false;portPanel.disabled=!portData}
+}
+async function liveStatus(){
+ clearTimeout(refreshTimer);
+ if(document.hidden||!portData)return;
+ const current=portData;
+ try{
+  const response=await fetch('/status.json',{cache:'no-store',signal:AbortSignal.timeout(6500)});
+  const status=await response.json();
+  if(current!==portData||document.hidden)return;
+  if(!response.ok||!Number.isFinite(status.stamp)||Math.abs(Date.now()/1000-status.stamp)>30)throw Error();
+  for(const name of current.enabled){
+   const n=current.profiles[name].rf_port,line=status.ports?.[n];
+   put('link-'+n,line?.startsWith(name+' / ')?line:name+' · Waiting for modem status');
+  }
+ }catch{
+  if(current===portData)for(const name of current.enabled)put('link-'+current.profiles[name].rf_port,name+' · Status unavailable');
+ }finally{
+  if(current===portData&&!document.hidden)refreshTimer=setTimeout(liveStatus,15000);
+ }
+}
+document.addEventListener('visibilitychange',()=>{if(document.hidden)clearTimeout(refreshTimer);else liveStatus()});
+el('refresh-ports').onclick=()=>portRequest();
+
+function portAction(action,name){
+ if(requestPending||!portData)return;
+ const data=portData,p=data.profiles[name];
+ const describe=k=>'port '+data.profiles[k].rf_port+' · '+k;
+ const payload={action,name,token:data.test_token};
+ let prompt;
+ if(action==='activate'){
+  const stopAll=p.mode==='off';
+  payload.replace=data.enabled.filter(k=>{
+   const q=data.profiles[k];
+   return stopAll||q.rf_port===p.rf_port||(q.audio&&q.audio===p.audio)||(q.serial&&q.serial===p.serial)||
+    (p.mode==='tcp'&&q.mode==='tcp'&&q.host===p.host&&q.port===p.port);
+  });
+  prompt=stopAll?'Deactivate all radios and leave network services running?':'Activate '+name+' on port '+p.rf_port+'?';
+  for(const k of payload.replace)prompt+='\nStop '+describe(k)+(stopAll||data.profiles[k].rf_port===p.rf_port?'': ' (shared interface)')+'.';
+  if(!stopAll){
+   prompt+='\n'+(p.rx_only?'Receive only.':'Transmit enabled. This radio can transmit automatically.');
+   if(!p.rx_only&&p.beacon_enabled==='yes')prompt+='\nBeacon every '+p.beacon_minutes+' minutes.';
+  }
+ }else prompt=(action==='restart'?'Restart modem on ':'Deactivate ')+describe(name)+'? Its RF connection will end.';
+ if(action!=='restart')prompt+='\nIf LinBPQ configuration changes, terminal sessions may disconnect.';
+ if(confirm(prompt))portRequest(payload);
+}
+function addPort(data,n,name,active){
+ const row=document.createElement('div');
+ row.className='radio-row';
+ const label=document.createElement('strong'),info=document.createElement('div');
+ label.textContent=n+' · '+name;
+ row.append(label,info);el('port-list').append(row);
+ const status=document.createElement('small');
+ status.id='link-'+n;info.append(status);
+ if(n===2||n===3){
+  status.textContent=n===2?(data.network.telnet?'Approved users':'Public access off'):data.network.peers?.some(p=>p.enabled)?'Configured peers':'No active peer';
+  return;
+ }
+ const current=data.profiles[active];
+ status.textContent=active?'Active · '+active+' · '+(current.rx_only?'Receive only':'RX/TX'):'Inactive';
+ if(active)status.className='ok';
+ const choices=Object.values(data.profiles).filter(p=>p.rf_port===n&&p.mode!=='off')
+  .sort((a,b)=>a.name.localeCompare(b.name,'en',{sensitivity:'base',numeric:true}));
+ const picker=document.createElement('select'),actions=document.createElement('div');
+ picker.id='pick-'+n;
+ picker.setAttribute('aria-label','Profile for port '+n+' · '+name);
+ const available=choices.some(p=>!p.setup);
+ picker.add(new Option(available?'Select profile':choices.length?'Finish setup in Radio profiles':'Create a radio profile',''));
+ for(const p of choices){
+  const opt=new Option(p.name+(p.setup?' · Setup required':p.rx_only?' · RX only':' · RX/TX'),p.name);
+  opt.disabled=!!p.setup;picker.add(opt);
+ }
+ picker.value=active||'';
+ picker.disabled=!available;
+ actions.className='port-actions';
+ info.append(picker,actions);
+ function button(text,action,getName){
+  const b=document.createElement('button');
+  b.type='button';b.textContent=text;
+  b.setAttribute('aria-label',text+' on port '+n);
+  b.onclick=()=>portAction(action,getName());
+  actions.append(b);return b;
+ }
+ const apply=button(active?'Switch':'Activate','activate',()=>picker.value);
+ if(active){
+  button('Deactivate','deactivate',()=>active);
+  button('Restart modem','restart',()=>active);
+ }
+ picker.onchange=()=>{
+  apply.disabled=!picker.value||picker.value===active;
+  for(const b of [...actions.children].slice(1))b.disabled=picker.value!==active;
+ };
+ picker.onchange();
+}
+el('all-off').onclick=()=>portAction('activate','Network only');
+
+watchRadios(()=>!requestPending&&portData?.test_token,data=>{render(data,true);liveStatus();put('port-feedback','Updated from another tab.')});
+portRequest();
+</script></html>

@@ -1,0 +1,17 @@
+[Unit]
+Description=COTO selected KISS interface
+Requires=coto-guard.service coto-profiles.service
+After=coto-guard.service coto-profiles.service
+[Service]
+User=coto-radio
+Group=www-data
+SupplementaryGroups=audio dialout plugdev
+RuntimeDirectory=coto-radio
+ExecStart=/usr/bin/python3 -B /usr/local/lib/coto/radios.py worker
+Restart=on-failure
+RestartSec=5
+ProtectSystem=strict
+ProtectHome=yes
+NoNewPrivileges=yes
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mercury Monitor · COTO</title>
+<link rel="stylesheet" href="/scope.css?v=29-monitor3">
+<script data-xara src="/coto-bpq.js?v=29"></script>
+<script src="/coto-stream.js"></script>
+<body class="dw" data-mercury>
+<div class="monitorHead"><a href="/">← COTO Dashboard</a><h1>Mercury Monitor</h1></div><header><div id="conn" role="status">Starting</div></header>
+<main>
+<div class="tools"><label>Radio port <select id="scopePorts"></select></label><a href="/communication-ports" target="_blank" rel="noopener">Communication ports ↗</a></div>
+<section class="card"><div class="tools"><h2>Audio levels</h2><span id="signal">Waiting for audio</span></div>
+<div class="track"><div id="peak"></div></div>
+<div class="tools"><small>RX peak · dBFS</small><span id="level">—</span></div>
+<div class="track"><div id="txPeak"></div></div>
+<div class="tools"><small>TX peak · Tune and test audio</small><span id="txLevel">—</span></div></section>
+<section class="card wf">
+<div class="tools"><h2>Waterfall</h2><span id="markers"></span></div>
+<div id="plot"><canvas id="wf" width="512" height="320" aria-label="Audio history, newest at top"></canvas><canvas id="guides"></canvas></div>
+<div id="axis"></div>
+<h2>Audio spectrum</h2><canvas id="spectrum"></canvas>
+</section>
+<section class="card"><div class="tools"><h2>S/N history · Last 5 min</h2><span id="snrReading"></span></div>
+<canvas id="snrPlot" aria-label="Mercury decoded signal-to-noise history"></canvas></section>
+<section class="card"><div class="tools"><h2>Log</h2><label>Source <select id="logMode"><option value="modem">Modem events</option></select></label><button class="btn" id="clear" hidden>Clear</button></div>
+<small id="decodeStatus">Waiting for receiver</small>
+<ol id="packets" hidden></ol>
+<pre id="modemLog">Waiting for modem events</pre>
+</section>
+</main><script src="/scope.js?v=29-guides4"></script></body></html>

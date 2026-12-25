@@ -1,0 +1,10 @@
+[Unit]
+Description=COTO private port firewall
+After=nftables.service
+Before=linbpq.service coto-web.service
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /usr/local/lib/coto/guard.nft
+[Install]
+WantedBy=multi-user.target

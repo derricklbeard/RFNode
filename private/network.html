@@ -1,0 +1,157 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>COTO / Network &amp; access</title>
+<style>
+*{box-sizing:border-box}body{max-width:790px;margin:auto;padding:24px 16px;background:#0b1820;color:#eef6f6;font:16px/1.45 system-ui}
+a,summary,legend,output{color:#76e6bf}fieldset{margin:20px 0}label{display:block;margin:10px 0}
+button,select,input{width:100%;padding:10px;background:#173442;border:1px solid #38515b;color:#eef6f6;font:inherit}
+button{cursor:pointer;margin:6px 0}button.primary{background:#76e6bf;color:#0a2a29}select,input{margin-top:5px}
+.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+small,p{color:#abc2cb}small,output{display:block;overflow-wrap:anywhere}summary{cursor:pointer;padding:12px 0;font-weight:bold}
+#live{white-space:pre-line;color:#72ebc2}#saveState{padding:10px 0;color:#ffc481}button:disabled{opacity:.6}
+@media(max-width:530px){.pair{grid-template-columns:1fr;gap:0}}
+#wifi-list{width:100%;padding:9px;background:#173442;color:#eef6f6;font:16px monospace;border:1px solid #38515b}
+</style>
+<a href="/">← Dashboard</a>
+<h1>Network &amp; access</h1>
+<p>44Net / 44.27.141.173</p>
+<fieldset><legend>Service status</legend><output id="live">Checking services…</output>
+<small>Remote management requires an approved device certificate and dashboard login. SSH is private. Network links do not enable radio transmission.</small>
+</fieldset>
+<form id="usage-settings"><fieldset id="usage-fields" disabled><legend>Cellular data &amp; bandwidth</legend>
+<label for="usage-current" id="wifi-name">Current Wi-Fi</label>
+<select id="usage-current"><option value="no">Unmetered</option><option value="yes">Metered · count toward allowance</option></select>
+<label>Metered Wi-Fi networks<textarea id="wifi-list" rows="3" maxlength="820" spellcheck="false" autocapitalize="none" autocomplete="off"></textarea></label>
+<small>One exact network name per line. You can add a hotspot before visiting the site. Listed networks share one allowance. Changes apply from the next sample.</small>
+<div class="pair">
+<label>Monthly allowance (GB)<input id="usage-limit" type="number" min="0.001" max="100000" step="0.001" placeholder="Not set"></label>
+<label>Billing reset day<input id="usage-day" type="number" min="1" max="31" placeholder="Not set"></label>
+<label>Warning threshold (%)<input id="usage-warn" type="number" min="1" max="100" required></label>
+<label>Low-bandwidth mode<select id="usage-mode"><option value="auto">Automatic on metered Wi-Fi</option><option value="on">Always on</option><option value="off">Off</option></select></label>
+</div>
+<small>Usage is measured in decimal GB. Shorter months use the last day. Warnings appear on the dashboard and never disable connectivity. Data saver pauses the dashboard waveform, refreshes statistics every 30 seconds and starts Xara Monitor paused.</small>
+<button type="submit" class="primary">Save data settings</button></fieldset>
+<output id="usage-result" role="status"></output></form>
+<form id="editor"><fieldset id="controls" disabled><legend>Internet services</legend>
+<label>Telnet · TCP 8010<select id="telnet"><option value="off">Off</option><option value="on">Approved accounts only</option></select></label>
+<small>Plain Telnet sends passwords and traffic in cleartext. Use unique packet passwords. <a href="/telnet-users">Manage accounts</a></small>
+<label>Public status · HTTP port 80<select id="public"><option value="off">Off</option><option value="on">Publish station identity and availability</option></select></label>
+<small>Read only, no login. <a id="open-status" href="http://44.27.141.173/" target="_blank" rel="noopener noreferrer">Open status page ↗</a></small>
+<label>BPQ node map<select id="report"><option value="off">Off</option><option value="on">Send reports to G8BPQ</option></select></label>
+<small>Publishes the map location and comment selected in Station settings and LinBPQ node reports, which may include heard stations. Disabling stops future reports.</small>
+<h2>NET/ROM neighbors</h2>
+<p>Local AXUDP port 10093. Confirm each partner’s callsign, IPv4 address and UDP source and destination port before enabling. Only agreed endpoints are relayed. AXUDP does not authenticate or encrypt packets.</p>
+<label>Local BBS hierarchy (optional)<input id="hierarchy" maxlength="32" placeholder="Region suffix agreed with your partner"></label>
+<small>Use the suffix without your callsign. Required for BBS forwarding.</small>
+<div id="peers"></div>
+<button type="button" id="add">+ Add neighbor</button>
+<p><a target="_blank" rel="noopener" href="/Node/Routes.html">Live routes ↗</a> · <a target="_blank" rel="noopener" href="/Node/Nodes.html">Nodes ↗</a> · <a target="_blank" rel="noopener" href="/Mail/Header">BBS ↗</a> · <a target="_blank" rel="noopener" href="/Chat/Header">Chat ↗</a></p>
+<button class="primary" type="submit">Apply network settings</button>
+</fieldset></form><output id="saveState" role="status"></output>
+<template id="peer"><details><summary></summary>
+<div class="pair"><label>Node callsign with SSID<input name="node" required maxlength="9"></label><label>IPv4 address<input name="ip" required maxlength="15"></label></div>
+<div class="pair"><label>Peer UDP port<input name="port" type="number" min="1024" max="65535" placeholder="Awaiting confirmation"></label><label>AXUDP<select name="enabled"><option value="off">Pending / disabled</option><option value="on">Enabled</option></select></label></div>
+<label>NET/ROM routing<select name="netrom"><option value="off">Direct link only</option><option value="on">Exchange NODES broadcasts</option></select></label>
+<label>BBS forwarding<select name="mail"><option value="off">Off</option><option value="on">Hourly direct personal mail and reverse requests</option></select></label>
+<div class="pair"><label>BBS callsign with SSID<input name="bbs" maxlength="9"></label><label>Partner BBS hierarchy<input name="route" maxlength="32"></label></div>
+<label>Chat interlink<select name="chat"><option value="off">Off</option><option value="on">Link Chat servers</option></select></label>
+<div class="pair"><label>Chat alias<input name="alias" maxlength="6"></label><label>Chat callsign with SSID<input name="chatcall" maxlength="9"></label></div>
+<small>Each service requires agreement. The AXUDP switch controls the entire peer. Disabling removes managed links and forwarding privileges. User records are retained.</small>
+<button type="button">Remove neighbor</button></details></template>
+<script>
+const el=id=>document.getElementById(id),services=['telnet','public','report'];
+const statusLink=el('open-status');
+function updateStatusLink(){
+ const theme=document.documentElement.dataset.theme||'Dead Air';
+ statusLink.search='?theme='+encodeURIComponent(theme.toLowerCase().replaceAll(' ','-'));
+}
+updateStatusLink();
+new MutationObserver(updateStatusLink).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
+let token,dirty=false,busy=false;
+function peer(p={}){
+ const box=el('peer').content.firstElementChild.cloneNode(true);
+ const title=()=>box.querySelector('summary').textContent=(box.querySelector('[name=node]').value||'New neighbor')+' / '+(box.querySelector('[name=enabled]').value==='on'?'Enabled':'Pending');
+ box.querySelectorAll('[name]').forEach(c=>c.value=c.tagName==='SELECT'?(p[c.name]?'on':'off'):p[c.name]||'');
+ box.open=!p.node;box.oninput=title;title();
+ box.querySelector('button').onclick=()=>{box.remove();dirty=true};
+ el('peers').append(box);
+}
+el('add').onclick=()=>{if(el('peers').children.length<8){peer();dirty=true}};
+el('editor').oninput=()=>dirty=true;
+function stamp(t){return new Date(t*1000).toLocaleString()}
+function status(d){
+ const s=d.network_status||{};
+ const lines=['Telnet '+(s.telnet?'listening':'off')+'  /  Public status '+(s.public?'listening':'off'),
+ 'BPQ map '+(s.report?(s.last_report?'last sent '+stamp(s.last_report):'waiting for LinBPQ report'):'off'),
+ 'AXUDP '+(s.udp?'listening':'off')];
+ for(const p of d.network.peers)lines.push(p.node+' / '+(!p.enabled?'pending':s.heard?.[p.node]?'last packet '+stamp(s.heard[p.node]):'no packets yet'));
+ if(s.error)lines.push(s.error);
+ el('live').textContent=lines.join('\n');
+}
+async function load(body=null,poll=false){
+ if(busy)return;
+ if(!poll){busy=true;el('controls').disabled=true}
+ try{
+  const r=await fetch('/radio-api',body?{method:'POST',headers:{'X-COTO-Action':'radio','Content-Type':'application/json'},body:JSON.stringify(body)}:{cache:'no-store'});
+  const d=await r.json();if(!r.ok)throw Error(d.error||'Check login');
+  status(d);if(poll)return;
+  token=d.test_token;const n=d.network;
+  services.forEach(k=>el(k).value=n[k]?'on':'off');el('hierarchy').value=n.hierarchy;
+  el('peers').replaceChildren();n.peers.forEach(peer);dirty=false;
+  el('saveState').textContent=body?'Saved. Checking listeners…':'';
+  if(body)setTimeout(()=>load(null,true),3000);
+ }catch(e){if(poll)el('live').textContent='Status unavailable';else el('saveState').textContent=e.message}
+ finally{if(!poll){busy=false;el('controls').disabled=!token}}
+}
+el('editor').onsubmit=e=>{
+ e.preventDefault();
+ const network={hierarchy:el('hierarchy').value,peers:[]};
+ for(const k of services)network[k]=el(k).value==='on';
+ for(const row of el('peers').children){
+  const p={};row.querySelectorAll('[name]').forEach(c=>p[c.name]=c.tagName==='SELECT'?c.value==='on':c.value.trim());
+  network.peers.push(p);
+ }
+ if(!confirm('Apply services and agreed partner links? This may restart LinBPQ and disconnect sessions.'))return;
+ el('saveState').textContent='Applying…';load({action:'network',token,network});
+};
+let slowNetwork=true;
+(()=>{
+ let version,ssid;
+ const list=el('wifi-list'),current=el('usage-current'),fields=el('usage-fields'),out=el('usage-result');
+ const names=()=>[...new Set(list.value.split('\n').filter(Boolean))];
+ list.oninput=()=>current.value=names().includes(ssid)?'yes':'no';
+ current.onchange=()=>{
+  const all=names().filter(n=>n!==ssid);
+  if(ssid&&current.value==='yes')all.push(ssid);
+  list.value=all.join('\n');
+ };
+ async function loadUsage(body){
+  fields.disabled=true;
+  try{
+   const r=await fetch('/usage-settings',body?{method:'POST',headers:{'X-COTO-Action':'usage','Content-Type':'application/json'},body:JSON.stringify(body)}:{cache:'no-store'});
+   const d=await r.json();
+   if(!r.ok)throw Error(d.error||'Cannot read usage settings.');
+   const c=d.config;
+   version=d.version;ssid=d.ssid;
+   current.disabled=!ssid;
+   el('wifi-name').textContent=ssid?'Current Wi-Fi · '+ssid:'No Wi-Fi associated';
+   list.value=c.ssids.join('\n');list.oninput();
+   for(const k of ['limit','day','warn','mode'])el('usage-'+k).value=c[k]??'';
+   slowNetwork=c.mode==='on'||(c.mode==='auto'&&c.ssids.includes(ssid));
+   out.textContent=body?'Saved. The meter updates on its next sample.':'';
+  }catch(e){out.textContent=e.message}
+  finally{fields.disabled=!version}
+ }
+ el('usage-settings').onsubmit=e=>{
+  e.preventDefault();
+  const num=k=>el('usage-'+k).value===''?null:Number(el('usage-'+k).value);
+  loadUsage({version,config:{ssids:names(),limit:num('limit'),day:num('day'),warn:num('warn'),mode:el('usage-mode').value}});
+ };
+ loadUsage();
+})();
+
+load();
+function pollServices(){
+ if(!document.hidden)load(null,true);
+ setTimeout(pollServices,slowNetwork?30000:15000);
+}
+setTimeout(pollServices,30000);
+</script></html>

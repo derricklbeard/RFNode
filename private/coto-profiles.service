@@ -1,0 +1,15 @@
+[Unit]
+Description=COTO radio profiles
+[Service]
+User=coto-profile
+Group=www-data
+StateDirectory=coto-profiles
+StateDirectoryMode=0750
+RuntimeDirectory=coto-profiles
+ExecStart=/usr/bin/python3 -B /usr/local/lib/coto/radios.py api
+ProtectSystem=strict
+ProtectHome=yes
+NoNewPrivileges=yes
+Restart=on-failure
+[Install]
+WantedBy=multi-user.target

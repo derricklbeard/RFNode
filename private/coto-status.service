@@ -1,0 +1,14 @@
+[Unit]
+Description=COTO status sampler
+After=linbpq.service
+[Service]
+User=coto-status
+RuntimeDirectory=coto-status
+ExecStart=/usr/bin/python3 -B /usr/local/lib/coto/status.py
+ProtectSystem=strict
+ProtectHome=yes
+NoNewPrivileges=yes
+Restart=on-failure
+RestartSec=10
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,10 @@
+# Template only. Replace USB_CARD_ID after checking /proc/asound/cards.
+ADEVICE plughw:CARD=USB_CARD_ID,DEV=0
+ACHANNELS 1
+ARATE 48000
+CHANNEL 0
+MYCALL K6SPX-7
+MODEM 1200
+AGWPORT 0
+KISSPORT 8001
+# No PTT configured. Restrict KISS to loopback before use.

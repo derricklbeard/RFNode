@@ -1,0 +1,25 @@
+[Unit]
+Description=COTO uplink and application traffic counters
+After=coto-guard.service NetworkManager.service
+[Service]
+User=coto-meter
+Group=www-data
+RuntimeDirectory=coto-meter
+StateDirectory=coto-meter
+StateDirectoryMode=0700
+ExecStart=/usr/bin/python3 -IB /usr/local/lib/coto/meter.py
+Restart=on-failure
+RestartSec=10
+AmbientCapabilities=CAP_NET_ADMIN
+CapabilityBoundingSet=CAP_NET_ADMIN
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+UMask=0077
+[Install]
+WantedBy=multi-user.target

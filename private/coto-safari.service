@@ -1,0 +1,13 @@
+[Unit]
+Description=COTO HTTPS with client certificates
+After=coto-guard.service
+Requires=coto-guard.service
+[Service]
+ExecStart=/usr/sbin/nginx -c /usr/local/lib/coto/safari-nginx.conf -g "daemon off;"
+Restart=on-failure
+RestartSec=5
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectHome=yes
+[Install]
+WantedBy=multi-user.target

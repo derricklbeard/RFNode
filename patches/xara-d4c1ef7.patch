@@ -1,0 +1,311 @@
+diff --git a/crates/xara-ui/src/server.rs b/crates/xara-ui/src/server.rs
+index e657c7c..44a5d12 100644
+--- a/crates/xara-ui/src/server.rs
++++ b/crates/xara-ui/src/server.rs
+@@ -17,6 +17,8 @@ use xara_host::closer::Closer;
+ use xara_host::writer::Writer;
+ 
+ pub const TICK: Duration = Duration::from_millis(100);
++const FAST_TICK: Duration = Duration::from_millis(50);
++const FAST_HOP: usize = 2560;
+ pub(crate) const HISTORY: usize = 500;
+ pub const MAX_PAGES: usize = 8;
+ pub const MAX_STREAMS: usize = 4;
+@@ -96,6 +98,7 @@ struct Client {
+     _permit: Permit,
+     kind: Kind,
+     waterfall: bool,
++    fast: bool,
+     role: Role,
+ }
+ 
+@@ -132,13 +135,14 @@ impl Client {
+ enum Msg {
+     Join(Client),
+     Leave(u64),
+-    Waterfall(u64, bool),
++    Waterfall(u64, bool, bool),
+     Control(u64, Control),
+ }
+ 
+ #[derive(Debug, PartialEq)]
+ enum Cmd<'a> {
+     Waterfall(bool),
++    FastWaterfall,
+     Control(Control),
+     Settings(Query<'a>),
+ }
+@@ -156,12 +160,23 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+ struct Audio {
+     wf: Waterfall,
+     wanted: bool,
++    standard: bool,
++    fast: Option<Waterfall>,
+     rows: Vec<Vec<u8>>,
++    fast_rows: Vec<Vec<u8>>,
+ }
+ 
+ impl Audio {
+     fn sync(&mut self, clients: &[Client], src: &mut impl Source) {
+         let want = clients.iter().any(|c| c.waterfall);
++        let standard = clients.iter().any(|c| c.waterfall && !c.fast);
++        if standard != self.standard {
++            self.wf.reset();
++            self.standard = standard;
++        }
++        if !clients.iter().any(|c| c.waterfall && c.fast) {
++            self.fast = None;
++        }
+         if want != self.wanted {
+             self.wanted = want;
+             src.want_audio(want);
+@@ -170,15 +185,21 @@ impl Audio {
+         }
+     }
+ 
+-    fn frames(&mut self, src: &mut impl Source) -> Vec<Vec<u8>> {
++    fn frames(&mut self, src: &mut impl Source) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
+         self.rows.clear();
+-        let (wanted, wf, rows) = (self.wanted, &mut self.wf, &mut self.rows);
++        self.fast_rows.clear();
+         src.audio(&mut |block| {
+-            if wanted {
+-                wf.feed(block, rows);
++            if self.standard {
++                self.wf.feed(block, &mut self.rows);
++            }
++            if let Some(fast) = &mut self.fast {
++                fast.feed(block, &mut self.fast_rows);
+             }
+         });
+-        self.rows.iter().map(|r| messages::waterfall_row(r)).collect()
++        (
++            self.rows.iter().map(|r| messages::waterfall_row(r)).collect(),
++            self.fast_rows.iter().map(|r| messages::waterfall_row(r)).collect(),
++        )
+     }
+ }
+ 
+@@ -329,17 +350,31 @@ fn hub(
+ ) {
+     let mut clients: Vec<Client> = Vec::new();
+     let mut history: VecDeque<String> = VecDeque::new();
+-    let mut audio = Audio { wf: Waterfall::new(info.span_hz), wanted: false, rows: Vec::new() };
++    let mut audio = Audio {
++        wf: Waterfall::new(info.span_hz), wanted: false, standard: false,
++        fast: None, rows: Vec::new(), fast_rows: Vec::new(),
++    };
++    let mut last_status = Instant::now() - TICK;
+     let mut next = Instant::now() + TICK;
+     let mut pinged = Instant::now();
+     loop {
+         match msgs.recv_timeout(next.saturating_duration_since(Instant::now())) {
+-            Ok(Msg::Waterfall(id, on)) => {
++            Ok(Msg::Waterfall(id, on, fast)) => {
+                 if let Some(c) = clients.iter_mut().find(|c| c.id == id) {
+-                    if on && !c.waterfall {
+-                        c.send(&messages::waterfall(&audio.wf));
++                    if on && (!c.waterfall || c.fast != fast) {
++                        let spectrum = if fast {
++                            audio.fast.get_or_insert_with(|| {
++                                let mut wf = Waterfall::new(info.span_hz);
++                                wf.set_hop(FAST_HOP);
++                                wf
++                            })
++                        } else {
++                            &mut audio.wf
++                        };
++                        c.send(&messages::waterfall(spectrum));
+                     }
+                     c.waterfall = on;
++                    c.fast = fast;
+                 }
+                 audio.sync(&clients, &mut src);
+                 continue;
+@@ -384,24 +419,28 @@ fn hub(
+             Err(RecvTimeoutError::Timeout) => {}
+             Err(RecvTimeoutError::Disconnected) => return,
+         }
+-        next += TICK;
++        let tick = if audio.fast.is_some() { FAST_TICK } else { TICK };
++        next += tick;
+         let now = Instant::now();
+         if next < now {
+-            next = now + TICK;
++            next = now + tick;
+         }
+         let mut batch = src.events();
+         history.extend(batch.iter().cloned());
+         let excess = history.len().saturating_sub(HISTORY);
+         history.drain(..excess);
+-        batch.extend(src.status());
+-        let rows = audio.frames(&mut src);
++        if now.duration_since(last_status) >= TICK.saturating_sub(Duration::from_millis(2)) {
++            batch.extend(src.status());
++            last_status = now;
++        }
++        let (rows, fast_rows) = audio.frames(&mut src);
+         let ping = now.duration_since(pinged) >= KEEPALIVE;
+         if ping {
+             pinged = now;
+         }
+         let (kept, gone) = clients.into_iter().partition(|c| {
+             batch.iter().all(|m| c.send(m))
+-                && (!c.waterfall || rows.iter().all(|r| c.send_binary(r)))
++                && (!c.waterfall || (if c.fast { &fast_rows } else { &rows }).iter().all(|r| c.send_binary(r)))
+                 && (!ping || c.ping())
+         });
+         clients = kept;
+@@ -576,7 +615,7 @@ fn join(s: &TcpStream, kind: Kind, role: Role, permit: Permit, joins: &Sender<Ms
+     let _ = s.set_nodelay(true);
+     let w = Arc::new(Writer::spawn(s)?);
+     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+-    let c = Client { id, w: w.clone(), _permit: permit, kind, waterfall: false, role };
++    let c = Client { id, w: w.clone(), _permit: permit, kind, waterfall: false, fast: false, role };
+     joins.send(Msg::Join(c)).map_err(|_| io::Error::other("ui hub stopped"))?;
+     Ok((id, w))
+ }
+@@ -586,6 +625,7 @@ fn command(text: &str) -> Option<Cmd<'_>> {
+     Some(match head.trim().to_ascii_uppercase().as_str() {
+         "WATERFALL ON" => Cmd::Waterfall(true),
+         "WATERFALL OFF" => Cmd::Waterfall(false),
++        "WATERFALL FAST" => Cmd::FastWaterfall,
+         "TUNE ON" => Cmd::Control(Control::Tune(true)),
+         "TUNE OFF" => Cmd::Control(Control::Tune(false)),
+         "ABORT" => Cmd::Control(Control::Abort),
+@@ -675,7 +715,8 @@ fn websocket(mut s: TcpStream, r: &Request, joins: &Sender<Msg>, ctx: &Ctx) -> i
+             ws::TEXT => {
+                 let Ok(text) = std::str::from_utf8(&f.payload) else { break shut(1007) };
+                 let msg = match command(text) {
+-                    Some(Cmd::Waterfall(on)) => Msg::Waterfall(id, on),
++                    Some(Cmd::Waterfall(on)) => Msg::Waterfall(id, on, false),
++                    Some(Cmd::FastWaterfall) => Msg::Waterfall(id, true, r.header("x-coto-scope-lan") == Some("1")),
+                     Some(Cmd::Control(c)) => Msg::Control(id, c),
+                     Some(Cmd::Settings(q)) => {
+                         for m in settings_command(q, control, ctx) {
+diff --git a/crates/xara-ui/src/waterfall.rs b/crates/xara-ui/src/waterfall.rs
+index dbe213a..ba70959 100644
+--- a/crates/xara-ui/src/waterfall.rs
++++ b/crates/xara-ui/src/waterfall.rs
+@@ -15,6 +15,7 @@ pub struct Waterfall {
+     buf: Vec<f32>,
+     work: Vec<Complex32>,
+     group: usize,
++    hop: usize,
+ }
+ 
+ fn group(span_hz: u32) -> usize {
+@@ -41,6 +42,7 @@ impl Waterfall {
+             buf: Vec::with_capacity(NFFT + HOP),
+             work: vec![Complex32::default(); NFFT],
+             group: group(span_hz),
++            hop: HOP,
+         }
+     }
+ 
+@@ -48,8 +50,13 @@ impl Waterfall {
+         group_span(self.group)
+     }
+ 
++    pub(crate) fn set_hop(&mut self, hop: usize) {
++        self.hop = hop;
++        self.reset();
++    }
++
+     pub fn rows_per_sec(&self) -> f64 {
+-        RATE / HOP as f64
++        RATE / self.hop as f64
+     }
+ 
+     pub fn reset(&mut self) {
+@@ -60,7 +67,7 @@ impl Waterfall {
+         self.buf.extend_from_slice(x);
+         while self.buf.len() >= NFFT {
+             rows.push(self.row());
+-            self.buf.drain(..HOP);
++            self.buf.drain(..self.hop);
+         }
+     }
+ 
+diff --git a/crates/xara/src/audio/alsa.rs b/crates/xara/src/audio/alsa.rs
+index 470d114..6eb4d7b 100644
+--- a/crates/xara/src/audio/alsa.rs
++++ b/crates/xara/src/audio/alsa.rs
+@@ -12,8 +12,10 @@ type Frames = sys::snd_pcm_uframes_t;
+ 
+ const PERIOD: Frames = BLOCK as Frames;
+ const CAPTURE_BUFFER: Frames = 20 * PERIOD;
+-const PLAYBACK_BUFFER: Frames = 4 * PERIOD;
+-const PLAYBACK_START: Frames = 2 * PERIOD;
++// COTO Zero 2 W: allow USB playback to ride out shared capture scheduling jitter.
++// At 48 kHz, queue 60 ms before starting, below the 100 ms PTT tail.
++const PLAYBACK_BUFFER: Frames = 8 * PERIOD;
++const PLAYBACK_START: Frames = 6 * PERIOD;
+ const DEPTH: usize = 16;
+ const WALK_DEPTH: usize = 64;
+ const REPORT: Duration = Duration::from_secs(1);
+diff --git a/crates/xara/src/tnc.rs b/crates/xara/src/tnc.rs
+index 2d8d2bd..03fb1db 100644
+--- a/crates/xara/src/tnc.rs
++++ b/crates/xara/src/tnc.rs
+@@ -58,6 +58,9 @@ pub struct Tnc<M: Modem> {
+     qsy: Option<Qsy>,
+     /// Audio levels for the debug log, when one is kept.
+     levels: Option<Levels>,
++    // A local, drive-only control for the COTO supervisor. No host socket or PTT access.
++    #[cfg(target_os = "linux")]
++    drive_socket: Option<std::os::unix::net::UnixDatagram>,
+ }
+ 
+ /// One second of audio, summed up for the debug log: is anything reaching the modem?
+@@ -135,6 +138,14 @@ impl<M: Modem> Tnc<M> {
+             modulation: String::new(),
+             qsy: None,
+             levels: None,
++            #[cfg(target_os = "linux")]
++            drive_socket: std::env::var_os("COTO_DRIVE_SOCKET").map(|path| {
++                use std::os::unix::fs::PermissionsExt;
++                let s = std::os::unix::net::UnixDatagram::bind(&path).expect("drive socket");
++                std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).expect("drive permissions");
++                s.set_nonblocking(true).expect("nonblocking drive socket");
++                s
++            }),
+         }
+     }
+ 
+@@ -188,6 +199,21 @@ impl<M: Modem> Tnc<M> {
+     }
+ 
+     pub fn service(&mut self) {
++        #[cfg(target_os = "linux")]
++        if let Some(s) = &self.drive_socket {
++            let mut data = [0u8; 4];
++            if let Ok((1, peer)) = s.recv_from(&mut data) {
++                if let Some(path) = peer.as_pathname() {
++                    if data[0] <= 30 {
++                        self.set_drive(-f64::from(data[0]));
++                    }
++                    let actual = (-self.station.options().drive_db).round() as u8;
++                    if let Some(socket) = &self.drive_socket {
++                        let _ = socket.send_to(&[actual], path);
++                    }
++                }
++            }
++        }
+         for (client, c) in self.telemetry.as_ref().map(Telemetry::controls).unwrap_or_default() {
+             self.control(client, c);
+         }
+@@ -544,6 +570,13 @@ impl<M: Modem> Tnc<M> {
+                 return;
+             }
+             Command::DriveLevel(d) => {
++                // BPQ can replay a cached startup value on reconnect. The managed
++                // instance takes its newer drive from the saved profile instead.
++                #[cfg(target_os = "linux")]
++                if self.drive_socket.is_some() {
++                    self.say(Response::Ok);
++                    return;
++                }
+                 if let Drive::Db(db) = d {
+                     self.set_drive(f64::from(db));
+                 }

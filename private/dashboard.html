@@ -1,0 +1,726 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>COTO • K6SPX-7</title>
+<style>
+*{box-sizing:border-box}body{background:#0b1820;color:#eef6f6;font:16px system-ui;margin:0}main{max-width:930px;margin:auto;padding:32px 5vw}header,footer,.line{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}header,footer{color:#9eb7c2;font:13px monospace}header{border-bottom:1px solid #30414a;padding-bottom:20px}strong{letter-spacing:.12em;color:#72ebc2}h1{font-size:clamp(36px,7vw,60px);margin:26px 0 4px;letter-spacing:-.05em}h2{font-size:18px;margin:28px 0 14px}p{color:#abc2cb;line-height:1.55;margin:4px 0}section{background:#132a36;border:1px solid #29424e;padding:20px;border-radius:15px;margin:24px 0}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.meters{margin:18px 0 0;border-top:1px solid #38515b;padding-top:16px}small{display:block;color:#a3bdc7;font-size:13px;margin-bottom:5px}b{font-size:19px;font-weight:600}.ok{color:#72ebc2}.warn{color:#ffc481}a{display:block;color:#f2f7fa;text-decoration:none;background:#173442;padding:16px;border-radius:10px;font-weight:600;border:1px solid #2c4b58}a:hover,a:focus-visible{border-color:#72ebc2}a:after{content:'↗';float:right}footer{margin-top:28px}#rf{font-size:14px} @media(max-width:540px){main{padding:22px 16px}.links{grid-template-columns:1fr}.meters{row-gap:20px}section{padding:15px}}@media(min-width:680px){.meters{grid-template-columns:repeat(4,1fr)}}
+#account{margin-top:22px;font-size:15px}
+#account summary{cursor:pointer;color:#76e6bf;width:fit-content;padding:6px 0}
+#account form{max-width:420px}
+#account label{display:block;margin-top:12px}
+#account input,#account button{font:16px system-ui;padding:10px;border:1px solid #9eb7c2;border-radius:8px}
+#account input{width:100%;display:block;margin-top:4px;background:#132a36;color:#eef6f6}
+#account button{background:#76e6bf;color:#0a2a29;margin:14px 0;cursor:pointer}
+#account button:disabled{opacity:.55}
+#account output{display:block;line-height:1.5}
+
+#station{margin:16px 0;font-size:15px}
+#station summary{cursor:pointer;color:#76e6bf;text-transform:uppercase;font-weight:bold;letter-spacing:1px;padding:8px 0}
+#station form{margin-top:12px;padding:16px;background:#132a36;border-left:3px solid #76e6bf}
+#station .pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;margin:12px 0}
+#station input,#station select,#station button{min-width:0;box-sizing:border-box;width:100%;padding:10px;font:16px monospace;border:1px solid #9eb7c2;background:#0b1820;color:#eef6f6;margin-top:5px}
+#station button{background:#76e6bf;color:#0a2a29;cursor:pointer;font-weight:bold}
+#station button:disabled{opacity:.55}
+#station output{display:block;margin-top:10px}
+#node-call{overflow-wrap:anywhere}
+textarea{font:16px monospace;display:block;width:100%;box-sizing:border-box;resize:vertical;padding:10px;background:#0b1820;color:#eef6f6;border:1px solid #9eb7c2;margin-top:6px}
+.beacon-preview{white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0;padding:10px;border-left:3px solid #76e6bf;background:#0b1820;color:#eef6f6;font:14px monospace}
+#beacon-state,#beacon-status{display:block;overflow-wrap:anywhere;margin:8px 0;color:#76e6bf;font-size:15px}
+#bpq-warning[hidden]{display:none}#console-heading{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;margin:28px 0 14px}
+#console-heading h2{flex:1 0 auto;margin:0}
+#console-heading label{display:flex;flex-wrap:wrap;align-items:center;gap:8px;color:#9eb7c2;font:13px monospace}
+#bpq-look{color:#eef6f6;background:#132a36;border:1px solid #38515b;font:14px monospace;padding:7px;max-width:100%}
+#bpq-look:focus-visible{outline:2px solid #76e6bf}
+@media(max-width:540px){#console-heading label{width:100%;justify-content:space-between}#bpq-look{font-size:16px}}
+#release-info{margin:0 0 16px;color:#9eb7c2}
+#release-info>div{display:flex;align-items:baseline;flex-wrap:wrap;gap:5px 18px;font-size:14px;margin-bottom:5px}
+#software-build{color:#76e6bf;font-size:17px}
+#system-values{grid-template-columns:1fr 1.22fr 1.22fr 1.4fr 1fr;gap:12px}
+#system-values>div{min-width:0;display:grid;grid-template-rows:auto 22px;align-items:center;padding-left:9px}
+#system-values>div>b{white-space:nowrap;font-size:clamp(14px,1.8vw,17px)}
+#system-values small{white-space:nowrap;letter-spacing:.06em}
+#system-values .gauge b{font:700 13px/16px Consolas,monospace;background:transparent;color:white;white-space:nowrap;text-shadow:-1px 0 #071119,1px 0 #071119,0 -1px #071119,0 1px #071119,0 1px 2px #071119}
+.band{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+@media(max-width:819px){
+ #system-values{grid-template-columns:repeat(6,minmax(0,1fr));row-gap:14px}
+ #system-values>div{grid-column:span 2}
+ #system-values>div.processor{grid-column:span 3;grid-row:1}
+}
+@media(max-width:520px){
+ #system-values{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #system-values>div,#system-values>div.processor{grid-column:span 1}
+ #system-values>div.memory{grid-row:3;grid-column:1/-1}
+}
+.gauge{display:grid;place-items:center;position:relative;height:22px;background:linear-gradient(90deg,#46df94 0 70%,#ffce48 70% var(--red),#ff5963 var(--red) 100%);border:1px solid #0008;isolation:isolate}
+.gauge::before{content:'';position:absolute;inset:0;background:linear-gradient(to right,transparent var(--pos),rgba(6,10,18,.65) var(--pos)),repeating-linear-gradient(90deg,transparent 0 calc(5% - 1px),#0004 calc(5% - 1px) 5%);z-index:-1}
+.gauge::after{content:'';position:absolute;left:clamp(2px,var(--pos),100% - 2px);transform:translateX(-50%);top:-2px;bottom:-2px;width:2px;background:white;box-shadow:0 0 0 1px #000b;z-index:-1}
+.gauge[data-empty]{background:var(--rule)}
+.gauge[data-empty]::after,.gauge[data-empty]::before{display:none}
+
+:is(#processes,#data-usage,#connectivity)>summary{cursor:pointer;padding:10px 0}
+.proc-panel{background:#132a36;border-left:3px solid #76e6bf;padding:14px;min-width:0}
+.proc-panel .line>b{color:#76e6bf}
+.proc-panel p,.proc-panel label{font:13px/1.5 system-ui;color:#abc2cb}
+.proc-panel table{width:100%;border-collapse:collapse;text-align:right;font:14px/1.35 Consolas,monospace;font-variant-numeric:tabular-nums}
+.proc-panel th,.proc-panel td{padding:7px 5px;white-space:nowrap;border-bottom:1px solid #38515b}
+.proc-panel :is(th,td):first-child{text-align:left;white-space:normal;overflow-wrap:anywhere}
+.proc-panel th{background:#0b1820;color:#9eb7c2}
+.proc-panel td span{display:block;color:#9eb7c2;font-size:.88em}
+.proc-panel td:first-child{color:#f2f7fa}
+.proc-panel .proc-tools{margin:14px 0}
+#proc-find{font:16px monospace;min-width:0;flex:1 1 180px;padding:8px;color:#eef6f6;background:#0b1820;border:1px solid #38515b}
+.proc-scroll{max-height:min(50vh,430px);overflow:auto;margin:8px 0}
+#proc-table{min-width:570px}
+#proc-table th{position:sticky;top:0;padding:0;z-index:1}
+#proc-table :is(td,th):first-child{position:sticky;left:0;background:#132a36;width:26%}
+#proc-table th:first-child{background:#0b1820;z-index:2}
+.proc-mobile{display:none}
+@media(max-width:710px){.proc-mobile{display:block}}
+#proc-table button{width:100%;cursor:pointer;text-align:inherit;padding:10px 5px;color:inherit;font:bold 1em monospace;background:transparent;border:0}
+#proc-table th[aria-sort]{color:#76e6bf}
+#proc-table th[aria-sort=ascending] button:after{content:' ↑'}
+#proc-table th[aria-sort=descending] button:after{content:' ↓'}
+.proc-panel tr:hover{background:#173442}
+#proc-table td:nth-child(3){color:#76e6bf}
+@media(max-width:540px){.proc-panel{padding:9px}.proc-panel table{font-size:12px}.proc-panel td,.proc-panel th,#proc-table button{padding:8px 3px}#proc-table{min-width:485px}}
+#data-usage .usage-settings{background:#173442;color:#76e6bf;border:1px solid #38515b;cursor:pointer;font-size:12px;padding:6px 10px}
+.usage-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:14px 0}
+.usage-grid>div{padding-left:8px;border-left:2px solid #38515b}
+.usage-grid b{display:block;font-size:16px;color:#f2f7fa}
+#usage-bar{height:12px;background:#0b1820;margin:12px 0;overflow:hidden}
+#usage-bar div{height:100%;background:#4bd68b}
+#usage-bar[data-level="warn"] div{background:#f4c342}
+#usage-bar[data-level="over"] div{background:#f6515a}
+#cell-note{color:#ffc481}
+#proc-scope{font:15px monospace;padding:8px;border:1px solid #38515b;color:#eef6f6;background:#0b1820;max-width:100%}
+@media(max-width:650px){.usage-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+#port-stack>div{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;border-bottom:1px solid var(--c9eb7c2,#9eb7c2);padding:15px 0}
+#port-stack .caption{grid-row:1;display:flex;flex-wrap:wrap;gap:4px;align-items:center}
+#port-stack .port-name{grid-row:2;margin:0;height:40px}
+#port-stack .flags{display:flex;flex-wrap:wrap;gap:0 24px}
+#port-stack .flags label{display:flex;align-items:center;gap:7px;cursor:pointer;min-height:30px}
+#port-stack .flags input{appearance:auto;width:17px;height:17px;padding:0;margin:0;accent-color:var(--c76e6bf,#76e6bf);cursor:pointer}
+#port-stack .sample{text-transform:none;letter-spacing:0;font:13px/1.4 monospace;overflow-wrap:anywhere}
+#port-stack .overflow{letter-spacing:0;font-size:11px}
+#port-stack .sample::before{content:'PORTS · ';opacity:.8}
+#port-names #add-port{margin-top:14px}
+</style><main>
+<header><strong id="node-brand">◉ &nbsp; COTO</strong><!-- dashboard-theme --><span id="node-grid">PRIVATE &nbsp; / &nbsp; DM13en</span></header>
+<div class="line"><h1 id="node-call">K6SPX-7</h1><b id="health">Checking…</b></div>
+<div id="release-info">
+<div><strong id="software-build">Build —</strong><span id="installed-build">Original installation —</span><span id="release-sync">Checking configuration…</span></div>
+<small>LinBPQ 6.0.26.1 &nbsp; · &nbsp; <span id="pi-model">Raspberry Pi</span> &nbsp; · &nbsp; <span id="pi-arch">—</span></small>
+</div>
+<section><div class="line"><b>Radio profile</b><span id="rf" class="warn">Checking interface…</span></div>
+<span id="beacon-state"></span>
+<div class="grid meters" id="system-values">
+<div><small>Pi uptime</small><b id="up">—</b></div>
+<div class="processor" title="Warm at 140°F · Hot at 176°F">
+<small id="temp-name">CPU temp<span class="band" id="temp-band"></span></small>
+<span class="gauge" style="--red:88%" id="temp-meter" role="meter" aria-labelledby="temp-name" aria-valuemin="0" aria-valuemax="200" data-empty><b id="cpu">—</b></span></div>
+<div class="processor" title="Busy at 70% · High at 90%">
+<small id="load-name">CPU usage<span class="band" id="load-band"></span></small>
+<span class="gauge" style="--red:90%" id="load-meter" role="meter" aria-labelledby="load-name" aria-valuemin="0" aria-valuemax="100" data-empty><b id="cpu-load">—</b></span></div>
+<div class="memory"><small>Memory used</small><b id="mem">—</b></div>
+<div><small>Storage free</small><b id="disk">—</b></div>
+</div></section>
+<details id="processes">
+<summary>System processes</summary>
+<div class="proc-panel">
+<div class="line"><b>Network traffic</b><small id="proc-stamp">Sampling…</small></div>
+<table aria-label="Traffic per network interface"><thead><tr><th>Interface</th><th>↓ Receive</th><th>↑ Send</th></tr></thead><tbody id="proc-links"></tbody></table>
+<p>Rates are per interface. Tunnel traffic also crosses Wi-Fi.</p>
+<div class="line proc-tools">
+<select id="proc-scope" aria-label="Traffic shown in RX and TX"><option value="all">All traffic</option><option value="host">Internal only</option><option value="lan">Local network</option><option value="wan">Internet only</option></select><input id="proc-find" type="search" aria-label="Filter processes" placeholder="Find app, service or PID" autocomplete="off"><label><input id="proc-kernel" type="checkbox"> Kernel threads</label></div>
+<div class="line"><b id="proc-count">Applications</b><small id="proc-total"></small></div>
+<div class="proc-scroll" tabindex="0" role="region" aria-label="Running processes">
+<table id="proc-table" aria-label="Process resource usage"><thead><tr>
+<th><button data-key="name">Application</button></th><th><button data-key="pid">PID</button></th>
+<th><button data-key="cpu">CPU</button></th><th><button data-key="kib">RAM</button></th>
+<th><button data-key="rx" title="Service receive rate">RX</button></th><th><button data-key="tx" title="Service send rate">TX</button></th>
+</tr></thead><tbody id="proc-rows"></tbody></table>
+</div>
+<p>CPU is a share of all cores over the last sample. RAM is resident memory in MiB and can include shared pages. RX and TX show service rates. Filtered rates estimate traffic attributed to sockets. Internal means loopback, LAN includes local Wi-Fi, and Internet includes 44Net. Shared totals appear once per service. A dash means no reading is available.</p>
+<p class="proc-mobile">Swipe across the table for RX and TX.</p>
+</div></details>
+<details id="data-usage">
+<summary id="usage-title">Internet data usage</summary>
+<div class="proc-panel">
+<div class="line"><b id="meter-kind">Checking Wi-Fi…</b><button type="button" class="usage-settings" id="open-data-settings">Data settings</button></div>
+<div class="usage-grid">
+<div><small>Internet RX</small><b id="wan-rx">—</b></div>
+<div><small>Internet TX</small><b id="wan-tx">—</b></div>
+<div><small>All networks today</small><b id="all-today">—</b></div>
+<div><small>All networks · 24 h</small><b id="all-rolling">—</b></div>
+</div>
+<h2>Metered networks</h2>
+<div class="usage-grid">
+<div><small>Today</small><b id="cell-today">—</b></div>
+<div><small>Last 24 hours</small><b id="cell-rolling">—</b></div>
+<div><small>Billing cycle</small><b id="cell-used">—</b></div>
+<div><small>Projected total</small><b id="cell-projection">—</b></div>
+<div><small>Allowance</small><b id="cell-limit">—</b></div>
+<div><small>Remaining</small><b id="cell-remaining">—</b></div>
+</div>
+<div id="usage-bar" role="meter" aria-label="Data allowance used" aria-valuemin="0" aria-valuemax="100" hidden><div></div></div>
+<p id="cell-note" role="status"></p>
+<p id="cell-period"></p>
+<p>Internet estimates include uploads, downloads and tunnel overhead on this Pi. Local Wi-Fi traffic is excluded. Your carrier may count differently.</p>
+<div id="app-usage" hidden><h2>Metered traffic by service</h2><table><thead><tr><th>Service</th><th>Cycle estimate</th></tr></thead><tbody id="cell-apps"></tbody></table>
+<p>Service estimates include proxied traffic under the proxy. Tunnel overhead and unmatched traffic are outside these figures.</p></div>
+</div></details>
+<details id="connectivity"><summary>Network health &amp; recovery</summary>
+<p id="link-summary">Checking network health...</p>
+<small>Recent events in station time. The reboot guard clears after 15 minutes of stable Wi-Fi.</small>
+<ol id="link-events" style="padding-left:22px;line-height:1.6;overflow-wrap:anywhere"></ol>
+</details>
+<details id="station"><summary>Station settings</summary>
+<form id="station-form" method="post" autocomplete="off">
+<p>Shared by all radio profiles. Each service needs its own SSID and alias.</p>
+<fieldset disabled id="station-fields" style="border:0;padding:0;margin:0;min-width:0">
+<div class="pair"><label>Base callsign<input name="call" maxlength="6" required></label><label>Grid square<input name="grid" maxlength="6" required></label></div>
+<label>Xara speed<select name="xara_registered_call" id="xara-speed" aria-describedby="xara-note"><option value="">Standard</option><option id="xara-high" disabled>Registered high speed</option></select></label>
+<small id="xara-note">Applies to VARA HF and VARA FM profiles. Choose high speed only with a VARA license for this base callsign. Both stations need registered mode. Changing the base callsign resets this to Standard.</small>
+<label>Sysop callsign<input id="sysop" name="sysop" maxlength="6" autocapitalize="characters" spellcheck="false" autocomplete="off"></label>
+<small id="sysop-note">Leave blank to follow the base callsign. Enter a callsign without an SSID to keep it separate.</small>
+<div class="pair"><label>Node SSID<input type="number" min="0" max="15" required name="node_ssid"></label><label>Node alias<input name="node_alias" maxlength="6" required></label></div>
+<div class="pair"><label>BBS SSID<input type="number" min="0" max="15" required name="bbs_ssid"></label><label>BBS alias<input name="bbs_alias" maxlength="6" required></label></div>
+<div class="pair"><label>Chat SSID<input type="number" min="0" max="15" required name="chat_ssid"></label><label>Chat alias<input name="chat_alias" maxlength="6" required></label></div>
+<details id="port-names"><summary>Communication ports</summary>
+<small>RF ports need an active radio profile. Telnet and AXUDP run independently.</small>
+<div id="port-stack"></div>
+<button type="button" id="add-port">+ Add RF port</button>
+
+</details>
+<label>Default beacon message<textarea name="beacon_message" maxlength="256" rows="4" required></textarea></label>
+<small>Use {node_alias}, {node}, {bbs}, {chat}, {grid}, {call}, {bbs_alias} or {chat_alias}. Plain ASCII text only.</small>
+<div class="beacon-preview" id="default-preview"></div>
+<small>Set the schedule and optional custom message in each radio profile.</small>
+<h2>G8BPQ network map</h2>
+<small id="map-report"></small>
+<div class="pair"><label>Map location<select name="map_source"><option value="grid">Grid square</option><option value="gps">Coordinates</option></select></label>
+<label>Precision<select name="map_precision"><option value="3">3 decimals</option><option value="4">4 decimals</option><option value="5">5 decimals</option></select></label></div>
+<div class="pair"><label>Latitude<input name="latitude" placeholder="Decimal degrees" maxlength="23"></label><label>Longitude<input name="longitude" placeholder="Negative west" maxlength="23"></label></div>
+<button id="locate" type="button">Use My Location</button>
+<small>Uses this phone or computer. Only use it at the station. You can also enter coordinates manually and select Coordinates.</small>
+<output id="location-note" role="status"></output>
+<label>Public map comment (optional)<input name="map_comment" maxlength="80"></label>
+<div class="beacon-preview" id="map-preview" aria-live="polite"></div>
+<small>Only the selected location and comment are used for the map. Beacons keep the station grid. More decimal places reveal a more precise location.</small>
+<p>SSID 0 omits the suffix. Saving a change restarts LinBPQ and interrupts current sessions.</p>
+<button>Save station settings</button></fieldset><output id="station-result" role="status">Loading…</output></form></details>
+<h2>Radio interface</h2><select id="meter-port" aria-label="Receive waveform radio" hidden></select><div class="grid links"><a href="/communication-ports" target="_blank" rel="noopener">Communication ports</a><a href="/radios" target="_blank" rel="noopener">Manage radio profiles</a></div>
+<h2>Network &amp; access</h2><a href="/network">Manage network services</a>
+<div id="console-heading"><h2>Station consoles</h2>
+<label title="Applies to LinBPQ and all monitors">LinBPQ appearance<select id="bpq-look"><option value="follow">Match dashboard</option><option value="native">Native appearance</option></select></label></div>
+<small id="bpq-warning" role="status" hidden></small><div class="grid links">
+<a href="/Node/WebSockTerm.html" target="_blank" rel="noopener">Node terminal</a><a href="/Node/NodeMenu.html" target="_blank" rel="noopener">LinBPQ administration</a>
+<a href="/Mail/Header" target="_blank" rel="noopener"><span id="bbs-call">BBS · K6SPX-1</span></a><a href="/Chat/Header" target="_blank" rel="noopener"><span id="chat-call">Chat · K6SPX-4</span></a>
+<a href="/Webmail" target="_blank" rel="noopener">WebMail</a><a href="/Node/Users.html" target="_blank" rel="noopener">Connected users</a>
+<a href="/xara/" target="_blank" rel="noopener">Xara Monitor</a>
+<a href="/direwolf" target="_blank" rel="noopener">Dire Wolf Monitor</a>
+<a href="/mercury" target="_blank" rel="noopener">Mercury Monitor</a>
+<a href="/ardop" target="_blank" rel="noopener">ARDOP Monitor</a>
+</div><h2>Packet network</h2><div class="grid links"><a href="/Node/Ports.html" target="_blank" rel="noopener">Ports</a><a href="/Node/Routes.html" target="_blank" rel="noopener">Routes</a><a href="/Node/Nodes.html" target="_blank" rel="noopener">Nodes</a><a href="/Node/Stats.html" target="_blank" rel="noopener">Statistics</a></div>
+<details id="account"><summary>Change password</summary>
+<form id="change-login" method="post" action="/change-password">
+<input type="hidden" autocomplete="username" value="coto">
+<label>Current password<input type="password" autocomplete="current-password" id="old-pass" maxlength="100" required></label>
+<label>New password<input type="password" autocomplete="new-password" id="new-pass" minlength="12" maxlength="100" required></label>
+<p>Use 12 to 100 characters. A few words with spaces work well. No numbers or symbols required.</p>
+<label>Confirm new password<input type="password" autocomplete="new-password" id="repeat-pass" minlength="12" maxlength="100" required></label>
+<button>Save password</button><output id="pass-result" role="status"></output>
+</form></details>
+<footer><span id="clock">Waiting for status</span><span id="updated"></span></footer>
+</main><script>
+function preview(st,template,id){
+ const vars={...st};
+ for(const role of ['node','bbs','chat'])vars[role]=st.call+(Number(st[role+'_ssid'])?'-'+st[role+'_ssid']:'');
+ const text=template.trim().replace(/\{(call|grid|node|bbs|chat|node_alias|bbs_alias|chat_alias)\}/g,(_,k)=>vars[k]);
+ const length=text.replace(/\n/g,'\r\n').length;
+ el(id).textContent=text+'\n\n'+length+' / 256 bytes'+(!text||/[^\x20-\x7e\n]|[{}]/.test(text)||length>256?' - Check message':'');
+}
+const el=id=>document.getElementById(id),put=(id,v)=>el(id).textContent=v;
+(()=>{
+ const key='coto.bpq.appearance',picker=el('bpq-look');
+ function warn(){el('bpq-warning').hidden=false;put('bpq-warning','Allow site storage to remember the LinBPQ and monitor appearance.')}
+ function restore(){try{picker.value=localStorage.getItem(key)==='native'?'native':'follow'}catch{warn()}}
+ picker.onchange=()=>{try{localStorage.setItem(key,picker.value)}catch{restore();warn()}};
+ window.addEventListener('storage',e=>{if(e.key===key||e.key===null)restore()});
+ window.addEventListener('pageshow',restore);
+ restore();
+})();
+const stationForm=el('station-form');
+let stationToken;
+function showSysop(st){
+ const base=st.call.trim().toUpperCase();
+ const override=st.sysop.trim().toUpperCase();
+ el('sysop').placeholder=base;
+ put('sysop-note',override?'Fixed at '+override+'. Clear to follow the base callsign.':'Follows the base callsign ('+base+'). Enter a callsign without an SSID to keep it separate.');
+}
+function mapValue(s){
+ if(s.map_source==='grid')return s.grid.trim();
+ const n=Number(s.map_precision);
+ function rounded(value,limit){
+  const m=/^([+-]?)([0-9]{1,3})(?:\.([0-9]{1,18}))?$/.exec(value.trim());
+  if(!m||+m[2]>limit||(+m[2]===limit&&/[1-9]/.test(m[3]||'')))return '';
+  const digits=(m[3]||'').padEnd(n+1,'0');
+  const units=Number(m[2]+digits.slice(0,n))+(+digits[n]>=5?1:0);
+  return (m[1]==='-'&&units?'-':'')+(units/10**n).toFixed(n);
+ }
+ const a=rounded(s.latitude,90),b=rounded(s.longitude,180);
+ return a&&b?a+', '+b:'';
+}
+function showMap(s){
+ const loc=mapValue(s);
+ put('map-preview',loc?'Public map preview / '+loc+(s.map_comment.trim()?' / '+s.map_comment.trim():''):'Enter valid latitude and longitude.');
+}
+let locating=false;
+el('locate').onclick=()=>{
+ const button=el('locate'),fields=stationForm.elements;
+ const finish=msg=>{locating=button.disabled=false;put('location-note',msg)};
+ if(!navigator.geolocation)return finish('Location unavailable. Enter coordinates manually.');
+ locating=button.disabled=true;
+ put('location-note','Waiting for this device...');
+ const initial=[fields.latitude.value,fields.longitude.value,fields.map_source.value].join('|');
+ const failed=()=>finish('Location unavailable. Check browser permissions or enter coordinates manually.');
+ try{navigator.geolocation.getCurrentPosition(({coords})=>{
+  if(initial!==[fields.latitude.value,fields.longitude.value,fields.map_source.value].join('|'))return finish('Kept your manual edits.');
+  fields.latitude.value=coords.latitude.toFixed(7);
+  fields.longitude.value=coords.longitude.toFixed(7);
+  fields.map_source.value='gps';stationEdited();
+  defaultPreview();
+  finish('Estimated accuracy '+Math.ceil(coords.accuracy)+' m. Check the preview before saving.');
+ },failed,{enableHighAccuracy:true,timeout:15000,maximumAge:0})}catch(e){failed()}
+};
+const stack=el('port-stack'),services={vhf:'Packet FM',uhf:'UHF AX.25',hf:'Packet HF',vara:'VARA HF',fm:'VARA FM',mercury:'Mercury HF',ardop:'ARDOP HF'};
+let portData;
+function collectPorts(s){
+ s.extra_ports=[];
+ for(let i=7;i<=stack.children.length;i++){
+  s.extra_ports.push({name:s['port_name_'+i],format:s['port_format_'+i],kind:el('kind-'+i).value});
+  delete s['port_name_'+i];delete s['port_format_'+i];
+ }
+}
+function addRow(i,kind,name,fmt){
+ const row=document.createElement('div');
+ const fixed=i===2||i===3;
+ row.innerHTML='<div class="caption"><label></label></div><input class="port-name" required maxlength="30"><div class="flags"><label><input type="checkbox" class="alias">Alias</label>'+(fixed?'':'<label><input type="checkbox" class="freq">Frequency</label>')+'</div><small class="sample" aria-live="polite"></small><small hidden class="overflow"></small><input type="hidden">';
+ const input=row.querySelector('.port-name'),style=row.querySelector('[type=hidden]'),label=row.querySelector('.caption label');
+ input.name=input.id='port_name_'+i;input.value=name;label.htmlFor=input.id;
+ const alias=row.querySelector('.alias'),freq=row.querySelector('.freq');
+ alias.checked=['alias','auto'].includes(fmt);
+ if(freq)freq.checked=['frequency','auto'].includes(fmt);
+ style.name='port_format_'+i;style.value=fmt;
+ row.querySelector('.flags').oninput=()=>{
+  style.value=alias.checked?(fixed||freq.checked?'auto':'alias'):(freq?.checked?'frequency':'exact');
+ };
+ row.querySelector('.sample').id='port-id-'+i;
+ label.textContent='Port '+i+' · '+(services[kind]||({2:'Telnet',3:'AXUDP'})[i]||'New RF protocol');
+ if(i>6){
+  const k=document.createElement('select');k.id='kind-'+i;
+  for(const [key,text] of Object.entries(services))k.add(new Option(text,key));
+  k.value=kind||'vhf';k.hidden=!!kind;k.disabled=!!kind;
+  k.setAttribute('aria-label','RF protocol for port '+i);label.after(k);
+ }
+ stack.append(row);
+ el('add-port').disabled=stack.children.length>=32;
+}
+el('add-port').onclick=()=>{
+ if(!portData||stack.children.length>=32)return;
+ stationEdited();addRow(stack.children.length+1,null,'','exact');stack.lastChild.querySelector('input').focus();
+};
+function showPortNames(values){
+ for(let i=1;i<=stack.children.length;i++){
+  const fmt=values['port_format_'+i],name=values['port_name_'+i].trim();
+  const base=['auto','alias'].includes(fmt)?values.node_alias.trim().toUpperCase()+' '+name:name;
+  const f=portData.profiles[portData.assigned[i]]?.frequency,full=base+' '+f+' MHz';
+  const err=!name?'Enter a port name.':base.length>30?'Shorten the name or clear Alias.':'';
+  stationForm.elements.namedItem('port_name_'+i).setCustomValidity(err);
+  const append=!([2,3].includes(i))&&['auto','frequency'].includes(fmt)&&f;
+  const text=append&&full.length<=30?full:base;
+  put('port-id-'+i,err||text);
+  const note=el('port-id-'+i).nextElementSibling;
+  note.hidden=!!err||!append||full.length<=30;
+  note.textContent=note.hidden?'':'Frequency omitted · 30-character limit';
+ }
+}
+let stationDirty=false,requestPending=false;
+function stationEdited(){stationDirty=true}
+if(location.hash==='#port-plan')location.replace('/communication-ports');
+function renderPorts(data){
+ portData=data;
+ const st=data.station,meter=el('meter-port');
+ const lastMeter=meter.value;
+ stack.replaceChildren();meter.replaceChildren();
+ for(let n=1;n<=6+st.extra_ports.length;n++){
+  const kind=data.kinds[n],active=data.enabled.find(k=>data.profiles[k].rf_port===n);
+  addRow(n,kind,data.names[n],n>6?st.extra_ports[n-7].format:st['port_format_'+n]);
+  if(active)meter.add(new Option(n+' · '+active,n));
+ }
+ if([...meter.options].some(opt=>opt.value===lastMeter))meter.value=lastMeter;
+ meter.hidden=meter.length<2;
+ const values={...st};st.extra_ports.forEach((r,j)=>{values['port_name_'+(7+j)]=r.name;values['port_format_'+(7+j)]=r.format});
+ showPortNames(values);
+}
+
+stationForm.addEventListener('invalid',e=>{
+ if(e.target.name?.startsWith('port_name_'))el('port-names').open=true;
+},true);
+function defaultPreview(){
+ const values=Object.fromEntries(new FormData(stationForm));
+ showSysop(values);showMap(values);showPortNames(values);
+ preview(values,values.beacon_message||'','default-preview');
+}
+function setXaraCall(call,owner){
+ const base=call.trim().toUpperCase(), option=el('xara-high');
+ option.value=base;
+ option.disabled=!/^(?=.*[0-9])(?=.*[A-Z])[A-Z0-9]{3,6}$/.test(base);
+ option.textContent=option.disabled?'Registered high speed':'Registered high speed for '+base;
+ el('xara-speed').value=owner===base?base:'';
+}
+stationForm.oninput=e=>{
+ stationEdited();
+ if(e.target.name==='call')setXaraCall(e.target.value,el('xara-speed').value);
+ defaultPreview();
+};
+function showStation(data){
+ const st=data.station;
+ stationToken=data.test_token;
+ setXaraCall(st.call,st.xara_registered_call);
+ for(const [name,value] of Object.entries(st))if(stationForm.elements.namedItem(name))stationForm.elements.namedItem(name).value=value;
+ showSysop(st);showMap(st);
+ put('map-report',data.network.report?'Reporting on. Saving updates the public map.':'Reporting off. Enable in Network & Access to publish.');
+ preview(st,st.beacon_message,'default-preview');
+ renderPorts(data);
+ const beacons=data.enabled.map(k=>data.profiles[k]).filter(p=>p.beacon_enabled==='yes');
+ put('beacon-state',beacons.length?beacons.map(p=>'Port '+p.rf_port+' · '+(p.rx_only?'Beacon paused (receive only)':'Beacon every '+p.beacon_minutes+' min to '+p.beacon_to)).join(' / '):'Beacon / Off');
+ const address=role=>st.call+(st[role+'_ssid']?'-'+st[role+'_ssid']:'');
+ put('node-call',address('node'));
+ put('node-brand','◉  '+st.node_alias);
+ put('node-grid','PRIVATE / '+st.grid);
+ put('bbs-call','BBS · '+address('bbs'));
+ put('chat-call','Chat · '+address('chat'));
+ document.title=st.node_alias+' • '+address('node');
+}
+async function stationRequest(data){
+ if(requestPending||(!data&&stationDirty))return;
+ requestPending=true;
+ el('station-fields').disabled=true;
+ try{
+  const response=await fetch('/radio-api',data?{method:'POST',headers:{'Content-Type':'application/json','X-COTO-Action':'radio'},body:JSON.stringify(data)}:{cache:'no-store'});
+  const result=await response.json();
+  if(!response.ok)throw Error(result.error||'Check station settings.');
+  showStation(result);
+  stationDirty=false;
+  put('station-result',data?'Station settings saved.':'');
+  if(data){notifyRadios();refresh()}
+ }catch(e){put('station-result',e.message)}
+ finally{requestPending=false;el('station-fields').disabled=!stationToken}
+}
+stationForm.onsubmit=e=>{
+ e.preventDefault();
+ const s=Object.fromEntries(new FormData(stationForm));
+ collectPorts(s);
+ if(locating)return;
+ if(!mapValue(s)){put('station-result','Check the map location.');return}
+ if(confirm((s.xara_registered_call?'Confirm VARA registration for '+s.xara_registered_call+' and enable Xara high speed.\n':'')+el('map-preview').textContent+'\nApply '+s.call.toUpperCase()+' with Sysop '+(s.sysop.trim()||s.call).toUpperCase()+' across all profiles? Changes restart LinBPQ and disconnect sessions.'))
+  stationRequest({action:'station',station:s,token:stationToken});
+};
+stationRequest();
+watchRadios(()=>!requestPending&&stationToken,data=>{
+ if(!stationDirty&&!locating)showStation(data);
+ else if(JSON.stringify(data.station)===JSON.stringify(portData.station)){
+  stationToken=data.test_token;portData=data;defaultPreview();
+ }else put('station-result','Station settings changed in another tab. Your edits are still here. Reload before saving.');
+});
+el('open-data-settings').onclick=()=>{location.href='/network#usage-settings'};
+let savingData=true,refreshTimer;
+function bytes(n){
+ if(!Number.isFinite(n))return '—';
+ for(const [factor,label] of [[1e9,'GB'],[1e6,'MB'],[1e3,'kB']])
+  if(n>=factor)return (n/factor).toFixed(2)+' '+label;
+ return n+' B';
+}
+function speed(n){
+ if(!Number.isFinite(n))return '—';
+ return n<1000?n+' b/s':n<1e6?(n/1e3).toFixed(1)+' kb/s':(n/1e6).toFixed(2)+' Mb/s';
+}
+function showUsage(m){
+ const valid=m&&Math.abs(Date.now()/1000-m.stamp)<35;
+ const low=valid?m.low:true;
+ if(low!==savingData){
+  savingData=low;
+  document.dispatchEvent(new Event('bandwidthchange'));
+ }
+ if(!valid)m={};
+ put('meter-kind',valid?(m.metered?'Metered Wi-Fi':'Unmetered Wi-Fi')+(low?' · Data saver':''):'Usage meter offline');
+ for(const key of ['rx','tx'])put('wan-'+key,speed(m[key]));
+ for(const kind of ['all','cell'])for(const key of ['today','rolling'])put(kind+'-'+key,bytes(m[kind]?.[key]));
+ for(const key of ['used','projection','remaining'])put('cell-'+key,bytes(m[key]));
+ put('cell-limit',m.limit?m.limit+' GB':'Not set');
+ const bar=el('usage-bar'),has=Number.isFinite(m.percent);
+ bar.hidden=!has;
+ if(has){
+  const pct=Math.min(100,m.percent);
+  bar.firstElementChild.style.width=pct+'%';
+  bar.setAttribute('aria-valuenow',pct.toFixed(2));
+  bar.dataset.level=m.percent>=100?'over':m.percent>=m.warn?'warn':'ok';
+ }
+ const alert=has&&m.percent>=m.warn;
+ const message=!valid?'Waiting for a fresh sample.':!m.ready?'Waiting for the station clock.':
+  !m.start?'Set a billing day and allowance in Data settings.':
+  !has?'Set an allowance to enable usage warnings.':
+  (m.percent>=100?'Allowance reached · ':alert?'Usage warning · ':'')+m.percent.toFixed(1)+'% used';
+ put('cell-note',message);
+ put('usage-title','Internet data usage'+(alert?' · '+message:valid&&low?' · Data saver':''));
+ put('cell-period',m.ready?('Tracking since '+new Date(m.since*1000).toLocaleDateString()+
+  (m.end?' · Resets '+m.end+(m.partial?' · Partial cycle':'')+(m.projection==null?' · Projection after one hour':''):'')):'');
+ const entries=Object.entries(m.apps||{}).sort((a,b)=>b[1]-a[1]);
+ el('app-usage').hidden=!entries.length;
+ const body=el('cell-apps');body.replaceChildren();
+ for(const [name,total] of entries){
+  const tr=body.insertRow();
+  tr.insertCell().textContent=name;
+  tr.insertCell().textContent=bytes(total);
+ }
+}
+
+function monitorRx(){
+ const bars=el('rx-bars'),hot=el('rx-hot'),label=el('rx-level');
+ const reduced=matchMedia('(prefers-reduced-motion: reduce)');
+ let timer,paint,controller,session='',seq=0,last=0,rendered=0,history=[],ended=false;
+ function flat(text){
+   clearInterval(paint);bars.removeAttribute('d');hot.removeAttribute('d');
+   label.textContent=text;label.className='warn';session='';history=[];
+ }
+ function draw(end){
+   let normal='',loud='',peak=0;
+   const slice=history.slice(Math.max(0,end-100),end);
+   slice.forEach((v,i)=>{
+     if(i>=slice.length-15)peak=Math.max(peak,v);
+     if(!v)return;
+     const db=20*Math.log10(v/32768),h=Math.max(1,Math.round(29*Math.pow(10,db/40)));
+     const line='M'+(1+3*(100-slice.length+i))+' '+(30-h)+'v'+(h*2);
+     if(db>=-6)loud+=line;else normal+=line;
+   });
+   bars.setAttribute('d',normal);hot.setAttribute('d',loud);
+   label.className=peak>=32767?'warn':'';
+   label.textContent=peak?'RX  '+(20*Math.log10(peak/32768)).toFixed(1)+' dBFS':'RX · Silent';
+ }
+ function update(data){
+   if(data.state!=='live')return flat(data.state==='off'?'RX · No audio input':data.state==='starting'?'RX · Starting':'RX · Unavailable');
+   if(!Array.isArray(data.peaks)||!data.peaks.length||!Number.isSafeInteger(data.seq))throw Error();
+   const now=performance.now();
+   if(session===data.session&&seq===data.seq){
+     if(now-last>1600)flat('RX · Stale');
+     return;
+   }
+   const first=session!==data.session;
+   session=data.session;seq=data.seq;last=now;history=data.peaks;
+   clearInterval(paint);
+   const count=history.length;
+   let index=first||reduced.matches?count:Math.max(0,Math.min(count,rendered-(seq-count)));
+   draw(index);rendered=seq-count+index;
+   if(index<count)paint=setInterval(()=>{
+     index++;rendered++;draw(index);
+     if(index>=count)clearInterval(paint);
+   },Math.max(10,Math.floor(320/(count-index))));
+ }
+ async function poll(){
+   if(ended||document.hidden||savingData)return;
+   const request=new AbortController();controller=request;
+   const timeout=setTimeout(()=>request.abort(),2300);
+   let delay=350;
+   try{
+     const response=await fetch('/rx/'+(el('meter-port').value||1)+'.json',{cache:'no-store',signal:request.signal});
+     if(!response.ok){if(response.status===401||response.status===403)ended=true;throw Error()}
+     const data=await response.json();
+     const age=Date.parse(response.headers.get('Date'))-Date.parse(response.headers.get('Last-Modified'));
+     if(data.state==='live'&&age>2000)data.state='offline';
+     if(controller!==request)return;
+     update(data);
+     if(data.state!=='live')delay=2000;
+   }catch{if(controller===request)flat('RX · Unavailable');delay=2000}
+   finally{
+     clearTimeout(timeout);
+     if(controller===request&&!ended&&!document.hidden)timer=setTimeout(poll,delay);
+   }
+ }
+ function pause(){
+   clearTimeout(timer);clearInterval(paint);
+   const request=controller;controller=null;request?.abort();
+   flat('RX · Paused');
+ }
+ const restart=()=>{pause();if(savingData)flat('RX · Data saver');else if(!document.hidden)poll()};
+ document.addEventListener('visibilitychange',restart);
+ document.addEventListener('bandwidthchange',restart);
+ poll();
+ return ()=>{ended=true;pause()};
+}
+const stopRx=monitorRx();
+
+function gauge(key,id,value,max,yellow,red,unit,bands){
+ const meter=el(key+'-meter'),ok=Number.isFinite(value);
+ meter.toggleAttribute('data-empty',!ok);
+ if(!ok){
+  put(id,'—');put(key+'-band','Unavailable');
+  meter.removeAttribute('aria-valuenow');meter.removeAttribute('aria-valuetext');return;
+ }
+ const clipped=Math.min(max,Math.max(0,value)),reading=value.toFixed(1)+unit;
+ meter.style.setProperty('--pos',100*clipped/max+'%');
+ meter.setAttribute('aria-valuenow',clipped.toFixed(1));
+ meter.setAttribute('aria-valuetext',reading);
+ put(id,reading);put(key+'-band',bands[value>=red?2:value>=yellow?1:0]);
+}
+function processor(s){
+ gauge('temp','cpu',Number.isFinite(s.temp)?s.temp*9/5+32:null,200,140,176,' °F',['Normal','Warm','Hot']);
+ gauge('load','cpu-load',s.cpu_percent,100,70,90,'%',['Normal','Busy','High']);
+}
+(()=>{
+ const panel=el('processes'),find=el('proc-find'),kernel=el('proc-kernel');
+ const headers=[...panel.querySelectorAll('button[data-key]')];
+ let data,order='cpu',direction=-1,timer,controller;
+ function row(body,values,note){
+  const tr=body.insertRow();
+  for(const value of values)tr.insertCell().textContent=value;
+  if(note){
+   const sub=document.createElement('span');
+   sub.textContent=note;tr.cells[0].append(sub);
+  }
+ }
+ function render(){
+  if(!data)return;
+  const query=find.value.trim().toLowerCase();
+  const rows=data.tasks.filter(p=>(kernel.checked||!p.kernel)&&
+   (p.name+' '+p.unit+' '+p.pid).toLowerCase().includes(query));
+  // Charge each service once, preferring its modem or main process, even
+  // when a search narrows the visible rows to a single worker.
+  const groups=new Map(),counts=new Map();
+  for(const p of data.tasks)if(p.unit)counts.set(p.unit,(counts.get(p.unit)||0)+1);
+  const rank=p=>['xara','direwolf','mercury'].includes(p.name)||p.name===p.unit?0:1;
+  const visible=rows.map(p=>({...p,rx:null,tx:null}));
+  for(const p of visible){
+   if(!p.unit)continue;
+   const group=groups.get(p.unit);
+   if(!group)groups.set(p.unit,p);
+   else{
+    const other=group;
+    if(rank(p)<rank(other)||(rank(p)===rank(other)&&p.pid<other.pid))groups.set(p.unit,p);
+   }
+  }
+  const scope=el('proc-scope').value;
+  const services=scope==='all'?data.services:data.rates?.[scope];
+  for(const service of services||[]){
+   const group=groups.get(service.name);
+   if(!group)continue;
+   const owner=group;
+   owner.rx=service.rx;owner.tx=service.tx;
+   owner.shared=counts.get(owner.unit)>1;
+  }
+  visible.sort((a,b)=>{
+   const x=a[order],y=b[order];
+   if(x===y)return a.pid-b.pid;
+   if(x==null||y==null)return x==null?1:-1;
+   return direction*(typeof x==='string'?x.localeCompare(y):x-y);
+  });
+  for(const button of headers){
+   if(button.dataset.key===order)button.parentNode.setAttribute('aria-sort',direction>0?'ascending':'descending');
+   else button.parentNode.removeAttribute('aria-sort');
+  }
+  put('proc-count',rows.length+(rows.length===1?' process':' processes'));
+  const body=el('proc-rows');
+  const next=document.createElement('tbody');
+  for(const p of visible){
+   const label=p.kernel?'Kernel':p.shared?p.unit+' · shared':p.unit===p.name?'':p.unit;
+   row(next,[p.name,p.pid,p.cpu==null?'—':p.cpu.toFixed(1)+'%',(p.kib/1024).toFixed(1),speed(p.rx),speed(p.tx)],label);
+  }
+  next.id='proc-rows';body.replaceWith(next);
+ }
+ for(const button of headers)button.onclick=()=>{
+  const key=button.dataset.key;
+  direction=key===order?-direction:['cpu','kib','rx','tx'].includes(key)?-1:1;
+  order=key;render();
+ };
+ find.oninput=kernel.onchange=el('proc-scope').onchange=render;
+ async function update(){
+  clearTimeout(timer);
+  controller?.abort();
+  if(!panel.open||document.hidden)return;
+  const req=controller=new AbortController();
+  try{
+   const r=await fetch('/processes.json',{cache:'no-store',signal:req.signal});
+   if(!r.ok)throw Error();
+   const sample=await r.json();
+   if(req.signal.aborted)return;
+   if(!Number.isFinite(sample.stamp)||Math.abs(Date.now()/1000-sample.stamp)>30)throw Error();
+   data=sample;
+   const body=el('proc-links');
+   body.replaceChildren();
+   const labels={wlan0:'Wi-Fi',wg44:'44Net',wg0:'WireGuard',eth0:'Ethernet',lo:'Loopback'};
+   for(const link of data.links.sort((a,b)=>Number(a.name==='lo')-Number(b.name==='lo')))
+    row(body,[link.name,speed(link.rx),speed(link.tx)],labels[link.name]);
+   put('proc-total','CPU '+(data.cpu==null?'—':data.cpu+'%')+' · RAM '+data.memory+' / '+data.total+' MiB');
+   put('proc-stamp',(savingData?'Every 30 s · ':'Every 5 s · ')+new Date(sample.stamp*1000).toLocaleTimeString());
+   render();
+  }catch(e){
+   if(req.signal.aborted)return;
+   data=null;
+   for(const id of ['proc-rows','proc-links','proc-count','proc-total'])el(id).replaceChildren();
+   put('proc-stamp','Sample unavailable · retrying');
+  }finally{if(!req.signal.aborted)timer=setTimeout(update,savingData?30000:5000)}
+ }
+ panel.ontoggle=update;
+ document.addEventListener('visibilitychange',update);
+ document.addEventListener('bandwidthchange',update);
+ window.addEventListener('pageshow',update);
+})();
+
+async function refresh(){try{
+let r=await fetch('/status.json',{cache:'no-store',signal:AbortSignal.timeout(8000)}),s=await r.json();
+if(!Number.isFinite(s.stamp)||Math.abs(Date.now()/1000-s.stamp)>30)throw Error();
+showUsage(s.usage);
+put('health',s.node?'● Node running':'○ Node offline');el('health').className=s.node?'ok':'warn';
+const version=s.release||{};
+put('software-build','Software Build '+(version.software||'—'));
+put('installed-build','Original installation '+(version.installed?'Build '+version.installed:'—'));
+put('pi-model',s.model||'Raspberry Pi');
+put('pi-arch',s.arch||'—');
+put('release-sync',version.checked?'Configuration synchronized · '+new Date(version.checked*1000).toLocaleDateString():'Reconciliation pending');
+put('rf',s.interface||'Network only');
+put('up',Math.floor(s.uptime/3600)+'h '+Math.floor(s.uptime%3600/60)+'m');
+const link=s.link;
+put('link-summary',link?'Wi-Fi '+link.wifi+' / 44Net handshake '+link.tunnel+(link.age==null?'':' ('+link.age+'s old at check)')+(link.guard?' / Reboot guard active':''):'Network monitor unavailable');
+el('link-events').replaceChildren(...(link?.events||[]).map(e=>{
+ const row=document.createElement('li');row.textContent=e.at+' / '+e.detail;return row;
+}));
+processor(s);put('mem',s.memory+' / '+s.total+' MiB');put('disk',s.free+' GiB');
+put('clock',(s.clock?'Clock synced':'Clock pending')+' · '+(s.guard?'Port filter active':'Check port filter'));
+put('updated','Sampled '+new Date(s.stamp*1000).toLocaleTimeString())
+}catch(e){showUsage(null);processor({});put('release-sync','Status unavailable');put('health','Status unavailable');el('health').className='warn';put('clock','Check connection or clock')}}
+let statusEnded=false,statusPending=false;
+async function statusLoop(){
+ clearTimeout(refreshTimer);
+ if(statusEnded||document.hidden||statusPending)return;
+ statusPending=true;
+ try{await refresh()}finally{
+  statusPending=false;
+  if(!statusEnded&&!document.hidden)refreshTimer=setTimeout(statusLoop,savingData?30000:5000);
+ }
+}
+document.addEventListener('visibilitychange',statusLoop);
+statusLoop();
+el('change-login').addEventListener('submit',async event=>{
+ event.preventDefault();
+ const form=event.currentTarget,button=form.querySelector('button'),next=el('new-pass').value;
+ if(next!==el('repeat-pass').value){put('pass-result','Passwords do not match.');return}
+ button.disabled=true;
+ put('pass-result','Saving…');
+ try{
+   const response=await fetch('/change-password',{method:'POST',headers:{'Content-Type':'application/json','X-COTO-Action':'password'},body:JSON.stringify({current:el('old-pass').value,new:next})});
+   const data=await response.json();
+   put('pass-result',data.message);
+   if(response.ok){form.reset();stopRx();statusEnded=true;clearTimeout(refreshTimer);button.hidden=true;put('updated','Reload to sign in again')}
+ }catch{put('pass-result','Unable to confirm the change. Reload and sign in again.')}
+ finally{button.disabled=false}
+})
+</script></html>

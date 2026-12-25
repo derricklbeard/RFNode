@@ -1,0 +1,15 @@
+[Unit]
+Description=COTO private HTTPS dashboard
+Requires=coto-guard.service
+After=coto-guard.service
+[Service]
+ExecStart=/usr/sbin/nginx -c /usr/local/lib/coto/nginx.conf -g "daemon off;"
+Restart=on-failure
+RestartSec=5
+PrivateTmp=yes
+ProtectHome=yes
+NoNewPrivileges=yes
+IPAddressDeny=any
+IPAddressAllow=localhost 192.168.4.0/22 10.77.0.0/24
+[Install]
+WantedBy=multi-user.target

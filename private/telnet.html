@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Telnet users · COTO</title>
+<style>
+* {box-sizing:border-box}
+body {margin:0;background:#0b1820;color:#eef6f6;font:16px/1.5 system-ui}
+main {max-width:760px;margin:auto;padding:32px 18px}
+a {color:#76e6bf;text-decoration:none}
+header,.row,.actions {display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+header {padding-bottom:18px;border-bottom:1px solid #30414a;font:14px monospace}
+h1 {font-size:clamp(32px,6vw,48px);letter-spacing:-.04em;margin:24px 0 0}
+h2 {font-size:20px;margin:0 0 14px}
+p,small,header {color:#b2c8d1}
+p {margin:6px 0 18px}
+form {background:#132a36;border:1px solid #29424e;border-radius:15px;padding:20px;margin:22px 0}
+label {display:block;font-weight:600;margin:12px 0 4px}
+input,button {font:inherit;border-radius:8px;padding:10px 12px;border:1px solid #456573;color:inherit}
+input {width:100%;background:#0b1820}
+button {cursor:pointer;background:#173442;font-weight:600}
+button:disabled {opacity:.55;cursor:wait}
+#submit {background:#76e6bf;color:#0a2a29}
+#call {text-transform:uppercase}
+.remove {color:#ffb4a8}
+.row {padding:14px 0;border-top:1px solid #30414a}
+.actions {justify-content:flex-start}
+#message {color:#76e6bf}
+#message.error {color:#ffb4a8}
+@media(max-width:490px){.row strong{width:100%}.row button{font-size:14px}}
+</style>
+<main>
+<header><a href="/">← Dashboard</a><span id="node-id"></span></header>
+<h1>Telnet users</h1>
+<p>Use the uppercase callsign to sign in. These accounts have ordinary node access.</p>
+<form id="editor">
+<h2 id="heading">Add a user</h2>
+<label for="call">Callsign</label>
+<input id="call" required maxlength="9" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="K6SPX">
+<label for="password">Password</label>
+<input type="password" id="password" required minlength="4" maxlength="16" autocomplete="new-password" aria-describedby="rules">
+<small id="rules">4–16 characters. Letters or digits alone are fine. You can also use . _ ! @ # + -</small>
+<p>Use a unique password. Telnet sends it in plain text. Saving or removing a user restarts LinBPQ and disconnects active sessions.</p>
+<div class="actions"><button id="submit" disabled>Add user</button><button id="cancel" type="button" hidden>Cancel</button></div>
+</form>
+<p id="message" role="status">Loading users…</p>
+<h2>Approved callsigns <span id="count"></span></h2>
+<div id="list"></div>
+</main>
+<script>
+fetch('/radio-api',{cache:'no-store'}).then(r=>r.json()).then(({station:s})=>{
+ document.getElementById('node-id').textContent=s.call+(s.node_ssid?'-'+s.node_ssid:'');
+}).catch(()=>{});
+const byId = id => document.getElementById(id);
+const editor = byId('editor'), call = byId('call'), password = byId('password');
+const message = byId('message'), submit = byId('submit'), cancel = byId('cancel');
+function edit(name = '') {
+  call.value = name;
+  call.readOnly = Boolean(name);
+  password.value = '';
+  cancel.hidden = !name;
+  byId('heading').textContent = name ? 'Change password' : 'Add a user';
+  submit.textContent = name ? 'Save password' : 'Add user';
+  if (name) password.focus();
+}
+function render(calls) {
+  const list = byId('list');
+  list.replaceChildren();
+  byId('count').textContent = '(' + calls.length + ')';
+  if (!calls.length) list.textContent = 'No callsigns approved yet.';
+  for (const name of calls) {
+    const row = document.createElement('div');
+    row.className = 'row';
+    const label = document.createElement('strong');
+    label.textContent = name;
+    const actions = document.createElement('div');
+    actions.className = 'actions';
+    const change = document.createElement('button');
+    change.textContent = 'Change password';
+    change.onclick = () => edit(name);
+    const remove = document.createElement('button');
+    remove.className = 'remove';
+    remove.textContent = 'Remove';
+    remove.onclick = () => {
+      if (confirm('Remove ' + name + ' and restart LinBPQ? Active sessions will disconnect.'))
+        request({action:'remove',call:name});
+    };
+    actions.append(change,remove);
+    row.append(label,actions);
+    list.append(row);
+  }
+}
+async function request(data) {
+  const controls = document.querySelectorAll('button,input');
+  controls.forEach(control => control.disabled = true);
+  message.className = '';
+  message.textContent = data ? 'Applying changes and restarting LinBPQ…' : 'Loading users…';
+  try {
+    const options = data ? {method:'POST',headers:{'Content-Type':'application/json','X-COTO-Action':'telnet'},body:JSON.stringify(data)} : {};
+    const response = await fetch('/telnet-api',options);
+    const result = await response.json();
+    if (!response.ok) throw Error(result.error);
+    render(result.calls);
+    edit();
+    message.textContent = data ? data.call + ' ' + ({add:'added.',reset:'password changed.',remove:'removed.'})[data.action] : '';
+  } catch (error) {
+    message.className = 'error';
+    message.textContent = error.message || 'Refresh to check the approved list.';
+  } finally {
+    controls.forEach(control => control.disabled = false);
+  }
+}
+cancel.onclick = () => edit();
+editor.onsubmit = event => {
+  event.preventDefault();
+  request({action:call.readOnly ? 'reset' : 'add',call:call.value.trim().toUpperCase(),password:password.value});
+};
+request();
+</script>
+</html>

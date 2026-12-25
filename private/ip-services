@@ -1,0 +1,15 @@
+linbpq
+coto-radio
+coto-network
+coto-portal
+coto-safari
+coto-web
+coto-profiles
+coto-status
+coto-telnet
+coto-password
+ssh
+avahi-daemon
+NetworkManager
+systemd-timesyncd
+wpa_supplicant

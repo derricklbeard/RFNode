@@ -1,0 +1,16 @@
+[Unit]
+Description=COTO usage preferences helper
+[Service]
+User=coto-usage
+Group=www-data
+StateDirectory=coto-usage
+StateDirectoryMode=0750
+ExecStart=/usr/bin/python3 -IB /usr/local/lib/coto/usage_settings.py
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+UMask=0077

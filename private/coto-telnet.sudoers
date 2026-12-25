@@ -1,0 +1,1 @@
+coto-bpq ALL=(root) NOPASSWD: /usr/bin/systemctl restart linbpq.service, /usr/bin/systemctl stop linbpq.service, /usr/bin/systemctl start linbpq.service

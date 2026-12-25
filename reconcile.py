@@ -1,0 +1,122 @@
+import subprocess as sp, hashlib,io,tarfile,json,re,yaml
+from pathlib import Path as P
+from pyfatfs.PyFatFS import PyFatFS
+def pi(cmd,data=None):
+ return sp.check_output(['ssh.exe','-o','BatchMode=yes','-o','ConnectTimeout=6','-o','StrictHostKeyChecking=yes','-o','HostKeyAlias=coto.local','-o','UserKnownHostsFile=outputs/COTO-current-hosts','-i','outputs/COTO-login','coto@192.168.4.33',cmd],input=data)
+def unpack(b):
+ with tarfile.open(fileobj=io.BytesIO(b)) as t:return {m.name:t.extractfile(m).read() for m in t if m.isfile()}
+import sys
+if not __debug__:raise RuntimeError('Release checks require assertions')
+build=P('work/BUILD').read_text().strip()
+assert build.isascii() and build.isdecimal() and int(build)>0
+img=P(f'outputs/COTO-ARM64-{build}.img')
+def digest(p,start=0):
+ with p.open('rb') as f:
+  f.seek(start)
+  return hashlib.file_digest(f,'sha256').hexdigest()
+sha=digest(img)
+assert sha==img.with_suffix('.sha256').read_text().split()[0]
+assert digest(img,545259520)==digest(P('work/raw.img'),545259520)
+with PyFatFS(str(img),offset=8388608,read_only=True) as fs:
+ b=fs.readbytes('coto.tgz')
+ init=yaml.safe_load(fs.readtext('user-data'))['write_files'][0]['content'].encode()
+ assert hashlib.sha256(b).hexdigest().encode() in init
+ outer=unpack(b)
+inner=unpack(outer['private.tgz'])
+assert outer['BUILD'].strip()==build.encode()
+assert outer['bpq32.cfg']==inner['bpq32.cfg']
+assert not re.search(rb'(?im)^\s*USER\s*=',inner['bpq32.cfg'])
+assert json.loads(inner['profiles.json'])['active']=='Network only'
+dash=inner['dashboard.html']
+assert b'cpu_percent' in inner['status.py'] and b'cpu_percent' in dash
+assert b'height:22px' in dash and b'background:transparent;color:white' in dash and b'9/5+32' in dash
+assert b'href="/telnet-users"' not in dash and b'href="/network"' in dash
+assert b'href="/telnet-users"' in inner['network.html'] and b'updateStatusLink' in inner['network.html']
+assert b'PUBLIC_PATHS' in inner['community.py'] and b'cyberpunk-signal' in inner['status_colors.py']
+files={**outer,**inner,'init.sh':init}
+for n,v in files.items():
+ assert not re.search(rb'-----BEGIN [^-]*PRIVATE KEY-----',v),n
+ if n.endswith('.py'):compile(v,n,'exec')
+import sys
+if '--live' in sys.argv:pi('sh -n',b'\n'.join(v for n,v in files.items() if n.endswith('.sh')))
+paths={}
+for n in inner:
+ if n in ('setup.sh','xara-arm64.tgz','profiles.json','bpq32.cfg','local-cert.sh'):continue
+ paths[n]=('/etc/systemd/system/' if n.endswith(('.service','.socket')) else '/usr/local/lib/coto/')+n
+for unit in inner['ip-services'].decode().split():
+ assert re.fullmatch(r'[a-zA-Z0-9_-]+',unit)
+ key='accounting-'+unit
+ paths[key]=f'/etc/systemd/system/{unit}.service.d/70-coto-traffic.conf'
+ files[key]=inner['ip-accounting.conf']
+paths['coto-telnet.sudoers']='/etc/sudoers.d/coto-telnet'
+paths['pilinbpq64']='/opt/k6spx-coto/bench1/linbpq'
+paths['linkhealth.py']='/opt/coto/linkhealth.py'
+paths['link-logging.sh']='/opt/coto/link-logging.sh'
+paths['portal.py']='/opt/coto/portal.py'
+paths['screen.py']='/opt/coto/screen.py'
+assert b'coto-release.json' in outer['install.sh'] and b'software-build' in dash
+assert outer['install.sh']==P('work/install.sh').read_bytes()
+x=unpack(inner['xara-arm64.tgz'])
+for row in x['SHA256SUMS'].decode().splitlines():
+ h,n=row.split()
+ assert hashlib.sha256(x[n]).hexdigest()==h
+for n in ['xara','xara-monitor']:
+ paths[n]='/usr/local/bin/'+n
+ files[n]=x[n]
+ assert x[n][18:20]==bytes([183,0])
+for n in ['coto-install.service','coto-portal.service']:paths[n]='/etc/systemd/system/'+n
+assert hashlib.sha256(inner['xara-arm64.tgz']).hexdigest().encode() in inner['setup.sh']
+assert b'24.85' in inner['radio_tests.py'] and b'25 seconds' in inner['radio.html']
+assert b'tune_level' in inner['radios.py'] and b'DRIVELEVEL' in inner['station.py']
+assert b'--registered' in inner['radios.py'] and not json.loads(inner['profiles.json'])['station'].get('xara_registered_call')
+print('Image hash',sha)
+assert b'sh /opt/coto/link-logging.sh' in init
+assert b'link-events' in dash and b'15 minutes of stable Wi-Fi' in dash and b'now-self.since>=900' in files['linkhealth.py']
+for n in ['portal.py','linkhealth.py','link-logging.sh']:assert files[n]==P('work',n).read_bytes()
+for n in ['status.py','nginx.conf','safari-nginx.conf']:assert files[n]==P('work/private',n).read_bytes()
+fresh=json.loads(inner['profiles.json'])
+assert fresh['station']['latitude']==fresh['station']['longitude']==''
+assert fresh['station']['map_source']=='grid' and b'LOCATOR=DM13en' in inner['bpq32.cfg']
+assert b'Use My Location' in dash and b'map_precision' in dash
+import themes
+for k in ('station.py','radios.py','profiles.json','dashboard.html','ports.html','radio.html','network.html'):
+ assert files[k]==(themes.render(P('work/private')/k).encode() if k.endswith('.html') else P('work/private',k).read_bytes()),k
+if '--live' not in sys.argv:
+ print('Offline image verified',sha,len(paths),'runtime files')
+ sys.exit()
+live={line.split()[1]:line.split()[0] for line in pi('sudo sha256sum '+' '.join(paths.values())).decode().splitlines()}
+import sys
+sys.path.insert(0,'work/private')
+import station
+diff=[n for n,p in paths.items() if live.get(p)!=hashlib.sha256(files[n]).hexdigest()]
+print('Runtime differences',diff)
+profile_bytes=pi('sudo cat /var/lib/coto-profiles/profiles.json')
+state=json.loads(profile_bytes)
+assert state['station']==station.identity(state['station'])
+assert b'coto.bpq.appearance' in inner['dashboard.html'] and b'coto.bpq.appearance' in inner['coto-bpq.js']
+for file in ['nginx.conf','safari-nginx.conf']:
+ assert b'sub_filter ' in inner[file] and b'data-xara src="/coto-bpq.js?' in inner[file]
+ assert all(n in inner[file] for n in (b'/coto-xara.css',b'/coto-bpq.css',b'/coto-relay.ttf'))
+assert dash.count(b'id="coto-theme"')==1 and b'id="coto-theme"' in dash.split(b'</header>')[0]
+assert state['station']['sysop']==''
+assert pi("sudo grep -E '^  (BBSName|SYSOPCall) =' /var/lib/linbpq/linmail.cfg").count(b'K6SPX')==2
+assert b'ApplNum = 2;' in pi("sudo grep ApplNum /var/lib/linbpq/chatconfig.cfg")
+fresh=json.loads(inner['profiles.json'])
+assert station.schedule(station.settings(fresh))['Interval']==0
+assert all(p.get('beacon_enabled','no')=='no' for p in fresh['profiles'].values())
+ui=pi('sudo cat /var/lib/linbpq/UIUtil.cfg')
+assert station.render_ui(ui,station.settings(state))==ui
+assert state['active'] in state['profiles']
+assert not diff,'Runtime changes pending. Release number left unchanged.'
+bpq=pi('sudo cat /var/lib/linbpq/bpq32.cfg')
+filtered=[l for l in bpq.splitlines() if not re.match(rb'(?i)^\s*USER\s*=',l)]
+assert filtered==station.render(inner['bpq32.cfg'],station.settings(state)).splitlines()
+manifest=''.join(live[p]+'  '+p+'\n' for p in sorted(paths.values()))
+expected=dict(live)
+for p,content in [('/var/lib/coto-profiles/profiles.json',profile_bytes),('/var/lib/linbpq/bpq32.cfg',bpq),('/var/lib/linbpq/UIUtil.cfg',ui)]:
+ expected[p]=hashlib.sha256(content).hexdigest()
+program=P('work/record_release.py').read_text()
+pi('sudo python3 -IB -',('build='+str(int(build))+'\nexpected='+repr(expected)+'\n'+program).encode())
+P(f'work/build{build}-matches.txt').write_text(manifest)
+img.with_name(img.stem+'-runtime.sha256').write_text(manifest)
+print(len(paths),'matches. Recorded software build',build)

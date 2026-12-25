@@ -1,0 +1,12 @@
+# Reference only. Do not activate before firewall and routing checks.
+[Interface]
+PrivateKey = REPLACE_LOCALLY
+Address = fe80::3e8d:2905:a123:5749/64, 44.27.141.173/24
+DNS = 44.27.0.1,44.27.0.2
+MTU = 1380
+
+[Peer]
+PublicKey = 9iLWtPOXEt52PjcL0b+L0dw65uZ4p4opI1zsOLQFUj4=
+Endpoint = 44.27.230.1:44000
+PersistentKeepalive = 20
+AllowedIPs = 0.0.0.0/0, ::/0

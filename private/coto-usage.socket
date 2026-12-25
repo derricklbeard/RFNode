@@ -1,0 +1,8 @@
+[Unit]
+Description=COTO usage preferences
+[Socket]
+ListenStream=/run/coto-usage.sock
+SocketMode=0660
+SocketGroup=www-data
+[Install]
+WantedBy=sockets.target

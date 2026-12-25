@@ -1,0 +1,565 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>COTO radio profiles</title>
+<style>[hidden]{display:none!important}*{box-sizing:border-box}body{margin:0 auto;max-width:680px;background:#0b1820;color:#eef6f6;padding:28px 18px;font:17px system-ui}a,output{color:#76e6bf}h1{margin-bottom:4px}fieldset{border:1px solid #37505e;border-radius:12px;padding:18px;margin:18px 0}label{display:block;margin:10px 0}input,select,button{width:100%;padding:10px;font:inherit;border-radius:6px;border:1px solid #45606b;margin:4px 0;background:#132a36;color:white}button{cursor:pointer;background:#245464}button.primary{background:#76e6bf;color:#142b2e}small{color:#b2c8cf}output{display:block;min-height:2em}button:disabled{opacity:.45;cursor:default}#modem{color:#76e6bf}#hint{display:block;margin:8px 0}summary{cursor:pointer;color:#76e6bf;font-weight:600;padding:10px 0}details{border-top:1px solid #37505e;margin:16px 0}legend{font-weight:600}#deviceHint{display:block;overflow-wrap:anywhere}#new{background:transparent;color:#76e6bf}#msg{margin-top:8px}select{max-width:100%}fieldset{min-width:0}textarea{font:16px monospace;display:block;width:100%;box-sizing:border-box;resize:vertical;padding:10px;background:#0b1820;color:#eef6f6;border:1px solid #9eb7c2;margin-top:6px}
+.beacon-preview{white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0;padding:10px;border-left:3px solid #76e6bf;background:#0b1820;color:#eef6f6;font:14px monospace}
+#beacon-state,#beacon-status{display:block;overflow-wrap:anywhere;margin:8px 0;color:#76e6bf;font-size:15px}
+</style>
+<a href="/">← COTO dashboard</a><h1>Radio profiles</h1><p id="active"></p>
+<fieldset><legend>Saved profiles</legend><select id="saved" aria-label="Saved profiles"></select><small id="hint"></small><a href="/communication-ports" target="_blank" rel="noopener">Manage active radios in Communication ports ↗</a><button id="new">New profile</button><button id="deleteProfile" type="button" disabled>Delete profile</button></fieldset>
+<button id="switchMode" hidden></button>
+<fieldset id="tests"><legend>Radio tests</legend>
+<small>Each test keys the active radio once, even in receive-only mode. Connect a suitable dummy load and select minimum power first.</small>
+<div style="display:flex;gap:10px;margin-top:10px">
+<button id="pttTest" disabled aria-describedby="testHint testDetail">Test PTT</button>
+<button id="packetTest" disabled aria-describedby="testHint testDetail">Test TX</button>
+</div>
+<small id="testHint" style="display:block" role="status">Loading radio settings…</small>
+<small id="testDetail" style="display:block"></small>
+<output id="testResult" aria-live="polite"></output>
+</fieldset>
+<fieldset id="settings"><legend>Profile settings</legend>
+<label>Profile name<input id="name" maxlength="40" autocomplete="off" placeholder="Radio model and band"></label>
+<label id="portGroup">Communication port<select id="rfPort"></select></label>
+<small id="portHint"></small>
+<div id="audioGroup">
+<label>Radio model<input id="model" maxlength="40" placeholder="FTX-1"></label>
+<label id="fmBand">Band<select id="band"><option value="VHF">VHF · FM</option><option value="UHF">UHF · FM</option><option value="HF">HF · SSB</option></select></label>
+<fieldset id="driveOptions" hidden><legend id="driveLegend">Xara</legend>
+<small id="registered"></small>
+<label id="hfWidth">Bandwidth<select id="bandwidth"><option value="500">500 Hz · TPRFN</option><option value="2300">2300 Hz</option><option value="2750">2750 Hz</option><option value="200">200 Hz</option><option value="1000">1000 Hz</option><option value="2000">2000 Hz</option></select></label>
+<label id="fmWidth">FM mode<select id="fmMode"><option value="narrow">Narrow</option><option value="wide">Wide</option></select></label>
+<small id="fmInfo"></small>
+<label for="drive_db">Transmit audio drive <strong id="driveReadout" aria-live="polite"></strong></label>
+<input type="range" min="-30" max="0" step="1" id="drive_db" value="-12" style="padding:0;accent-color:currentColor">
+<div style="display:flex;justify-content:space-between"><small>−30 dB</small><small>0 dB</small></div>
+<button type="button" id="tune" class="primary" disabled aria-pressed="false">Tune · 1500 Hz</button>
+<output id="tuneResult" role="status"></output>
+<small id="hfTune">Press Tune to transmit, then Stop to release PTT. The Pi stops automatically within 25 seconds. Use a dummy load and low power. Tune requires an active receive-only profile with RTS or DTR.</small>
+<small id="tuneHint" role="status"></small>
+<small id="hfLevel"></small>
+</fieldset>
+<small id="xaraInfo"  hidden>Set the radio to USB data mode and tune to the hub’s published dial frequency. Xara uses a 1500 Hz audio center. In receive-only mode PTT and audio output are disabled. Bench tests briefly key the radio even in receive-only mode. AX.25 beacons are unavailable. For a connection, enable transmit and use ATTACH 1 in the node console, then C followed by the hub callsign.</small>
+<label>Operating frequency (MHz)<input id="frequency" inputmode="decimal" placeholder="Optional"></label>
+<small>Used for the LinBPQ port label. Tune the radio separately.</small>
+<label>Interface<select id="interface"><option value="internal">Internal USB</option><option value="digirig">DigiRig</option><option value="rim">USB-RIM Lite</option></select></label>
+<label>Operation<select id="operation"><option value="rx">Receive only</option><option value="tx">Receive and transmit</option></select></label>
+<strong id="modem"></strong>
+<small id="deviceHint"></small>
+</div>
+<details id="beacon"><summary>Beacon settings</summary>
+<small>Applies to the selected packet port. Receive-only and Network only pause automatic beacons.</small>
+<label>Automatic beacon<select id="beacon_enabled"><option value="no">No</option><option value="yes">Yes</option></select></label>
+<label>Interval (minutes)<input type="number" min="1" max="1440" id="beacon_minutes"></label>
+<label>Destination (To)<input maxlength="9" id="beacon_to" autocapitalize="characters"></label>
+<label>Path (optional)<input id="beacon_path" maxlength="50" placeholder="Direct"></label>
+<small>Leave blank for direct reception or separate digipeaters with commas.</small>
+<label>Custom message (optional)<textarea id="beacon_override" rows="3" maxlength="256" placeholder="Use the station default"></textarea></label>
+<small>Plain ASCII. Use {node_alias}, {node}, {bbs}, {chat}, {grid}, {call}, {bbs_alias} or {chat_alias}.</small>
+<strong id="beacon-status"></strong>
+<div class="beacon-preview" id="profile-preview"></div>
+<button id="saveBeacon" hidden>Save beacon settings only</button>
+<small id="saveHint" hidden>Save the schedule before connecting a radio. Other edits are discarded.</small>
+</details>
+<details id="advanced"><summary>Advanced settings</summary>
+<label>Connection<select id="mode"><option value="audio">USB audio · software modem</option><option value="serial">Serial KISS TNC</option><option value="tcp">Network KISS TNC</option></select></label>
+<fieldset id="packetTiming"><legend>Packet timing</legend>
+<small>Times use 10 ms steps. Saving active timing or frequency changes restarts LinBPQ.</small>
+<label>TX delay (ms)<input id="txdelay" type="number" min="0" max="2550" step="10"></label>
+<label>Persistence (1–255)<input id="persist" type="number" min="1" max="255"></label>
+<label>Slot time (ms)<input id="slottime" type="number" min="10" max="2550" step="10"></label>
+<label>TX tail (ms)<input id="txtail" type="number" min="0" max="2550" step="10"></label>
+</fieldset>
+<div id="audioOptions">
+<div id="radioHardware">
+<button type="button" id="ftxTemplate" aria-describedby="ftxTemplateHelp">Apply FTX-1 USB template</button>
+<small id="ftxTemplateHelp">Fills the FTX-1 hardware fields. Edit any field below before saving this profile.</small>
+<label>Audio device (ALSA card ID)<input id="audio" list="audios" autocomplete="off"></label><datalist id="audios"></datalist>
+<label>RX audio channel<select id="rx_channel"><option value="mono">Mono · combined</option><option value="left">Left</option><option value="right">Right</option></select></label>
+<label>PTT method<select id="ptt"><option>RTS</option><option>DTR</option><option value="CM108">CM108 HID</option><option>VOX</option></select></label>
+</div>
+</div>
+<div id="serialGroup"><label>USB serial port<select id="serial"></select></label></div>
+<div id="rateGroup"><label>Serial line speed<select id="rate"><option>9600</option><option>1200</option><option>2400</option><option>4800</option><option>19200</option><option>38400</option><option>57600</option><option>115200</option></select></label></div>
+<div id="tcpGroup"><label>TNC IPv4 address<input id="host"></label><label>KISS TCP port<input id="port" type="number" value="8001"></label></div>
+</details>
+<button id="refresh">Refresh device list</button>
+<button class="primary" id="save">Save profile</button></fieldset><output id="msg" aria-live="polite"></output>
+<script>
+function preview(st,template,id){
+ const vars={...st};
+ for(const role of ['node','bbs','chat'])vars[role]=st.call+(Number(st[role+'_ssid'])?'-'+st[role+'_ssid']:'');
+ const text=template.trim().replace(/\{(call|grid|node|bbs|chat|node_alias|bbs_alias|chat_alias)\}/g,(_,k)=>vars[k]);
+ const length=text.replace(/\n/g,'\r\n').length;
+ el(id).textContent=text+'\n\n'+length+' / 256 bytes'+(!text||/[^\x20-\x7e\n]|[{}]/.test(text)||length>256?' - Check message':'');
+}
+const el = id => document.getElementById(id);
+const beaconFields=['beacon_enabled','beacon_minutes','beacon_to','beacon_path','beacon_override'];
+const fields = [...beaconFields,'name','model','frequency','txdelay','persist','slottime','txtail','mode','interface','audio','band','rx_channel','ptt','serial','rate','host','port'];
+let originalFields='';
+function settingsFingerprint(){
+ return JSON.stringify([...fields.filter(key=>key!=='name'),'drive_db','rfPort','operation','bandwidth','fmMode'].map(key=>el(key).value));
+}
+function nameOnlyChange(){
+ return Boolean(chosen()&&el('name').value.trim()!==chosen()&&settingsFingerprint()===originalFields);
+}
+
+let state;
+const nodeCall=()=>state.station.call+(state.station.node_ssid?'-'+state.station.node_ssid:'');
+let dirty = false;
+function serialChoices(selected) {
+  const ports = state.devices.serial;
+  const select = el('serial');
+  select.replaceChildren(new Option(ports.length ? 'Select a USB serial port' : 'No USB serial ports detected', ''),
+    ...ports.map(port => new Option(port, port)));
+  if (selected && !ports.includes(selected)) {
+    select.add(new Option(selected + ' (disconnected)', selected));
+  }
+  select.value = selected;
+}
+function suggest(reset=false) {
+  const kind = el('interface').value;
+  const match = state.devices.suggested[kind];
+  if (reset) {
+    el('ptt').value = kind === 'rim' ? 'CM108' : 'RTS';
+    el('rx_channel').value = match?.rx_channel || 'mono';
+    el('operation').value = 'rx';
+  }
+  if (reset || !el('audio').value) el('audio').value = match?.audio || '';
+  if (reset || !el('serial').value) serialChoices(match?.serial || '');
+}
+const radioServices={vhf:'Packet FM',uhf:'UHF AX.25',hf:'Packet HF',vara:'VARA HF',fm:'VARA FM',mercury:'Mercury HF',ardop:'ARDOP HF'};
+const chosen=()=>el('saved').value;
+const enabled=name=>state.enabled.includes(name);
+const service=n=>state.kinds[n];
+function portChoices(num){
+  const audio=el('mode').value==='audio';
+  const ports=Object.keys(state.kinds).map(Number).filter(n=>audio||!['vara','fm','mercury','ardop'].includes(service(n)));
+  el('rfPort').replaceChildren(...ports.map(n=>new Option(n+' — '+state.names[n]+(state.names[n]===radioServices[service(n)]?'':' · '+radioServices[service(n)]),String(n))));
+  el('rfPort').value=String(ports.includes(num)?num:6);
+}
+function changePort(){
+  const n=Number(el('rfPort').value);
+  const band=el('band');
+  const kind=service(n);
+  if(['mercury','ardop'].includes(kind)){el('bandwidth').value=kind==='ardop'?500:2300;el('drive_db').value=-12}
+  const next=['hf','vara','mercury','ardop'].includes(kind)?'HF':kind==='uhf'||(kind==='fm'&&band.value==='UHF')?'UHF':'VHF';
+  if(band.value!==next)el('frequency').value='';
+  band.value=next;
+  el('operation').value='rx';
+  onlyDrive=false;
+  dirty=true;
+  groups();
+}
+function groups() {
+  const mode=el('mode').value;
+  const audio=mode==='audio';
+  const num=Number(el('rfPort').value);
+  const fm=audio&&service(num)==='fm';
+  const mercury=audio&&service(num)==='mercury';
+  const ardop=audio&&service(num)==='ardop';
+  const arq=audio&&(fm||mercury||ardop||service(num)==='vara');
+  for(const opt of el('bandwidth').options){
+    const allowed=ardop?[200,500,1000,2000]:[500,2300,2750];
+    opt.disabled=opt.hidden=!allowed.includes(Number(opt.value));
+  }
+  if(ardop&&el('bandwidth').selectedOptions[0]?.disabled)el('bandwidth').value='500';
+  for(const opt of el('ptt').options)if(['DTR','VOX'].includes(opt.value))opt.disabled=ardop;
+  if(ardop)el('ptt').value='RTS';
+  el('bandwidth').options[0].text=mercury?'500 Hz':'500 Hz · TPRFN';
+  el('drive_db').min=mercury?-20:-30;
+  el('drive_db').nextElementSibling.firstElementChild.textContent=el('drive_db').min+' dB';
+  const hf=audio&&el('band').value==='HF';
+  const packetHF=hf&&!arq;
+  el('portGroup').hidden=el('portHint').hidden=mode==='off';
+  el('fmBand').hidden=!fm;
+  for(const opt of el('band').options)opt.hidden=opt.disabled=opt.value==='HF';
+  const active=enabled(chosen());
+  el('deleteProfile').disabled=!chosen()||active||tuning;
+  el('deleteProfile').title=active?'Deactivate in Communication Ports before deleting.':'';
+  el('portHint').textContent=active?'Deactivate this radio in Communication ports before changing its port.':audio?'The port sets the modem. Changing ports selects receive only.':'External KISS uses a packet port. Configure the TNC separately.';
+  el('rfPort').disabled=active;
+  el('mode').disabled=active;
+  const reassigned=audio&&state.profiles[el('name').value.trim()]?.rf_port;
+  el('operation').disabled=!!reassigned&&reassigned!==num;
+  if(el('operation').disabled)el('operation').value='rx';
+  el('driveLegend').textContent=ardop?'ARDOP HF':mercury?'Mercury HF':packetHF?'Dire Wolf · Packet HF':fm?'Xara · VARA FM':'Xara · VARA HF';
+  const st=state.station;
+  el('registered').hidden=mercury||ardop||!arq;
+  el('registered').textContent=(st.xara_registered_call===st.call?'Registered speed enabled for '+st.call:'Standard speed')+' · Shared by HF and FM in Station settings';
+  el('hfWidth').hidden=!arq||fm;
+  for(const id of ['hfTune','hfLevel','tune','tuneHint'])el(id).hidden=!hf;
+  el('hfLevel').textContent='Adjust the slider while watching ALC. Stop or timeout saves the last applied level. '+(ardop?'Use DATA-U and serial RTS. Bandwidth is the ARDOP maximum.':mercury?'Use USB data and a Mercury peer. Gain applies to Mercury on TX enable. Bandwidth changes restart LinBPQ.':packetHF?'This level applies to Test TX and normal HF packet transmissions.':'Drive is saved in Xara and LinBPQ. Bandwidth changes restart LinBPQ.');
+  if(!tuning)el('tune').textContent='Tune · '+(packetHF?1700:1500)+' Hz';
+  el('fmInfo').hidden=el('fmWidth').hidden=!fm;
+  const wide=el('fmMode').value==='wide';
+  el('fmInfo').textContent=(wide?'Wide requires a flat audio path. Use the FTM-500 9600 data cable and verify the radio data setting.':'Narrow uses the voice-band audio path. Check the radio and cable settings.')+' Tune the radio manually. Use ATTACH '+num+' for a connection with transmit enabled. Adjust drive for FM deviation. Width changes restart LinBPQ.';
+
+  el('driveOptions').hidden=!arq&&!hf;
+  const selected=state.profiles[chosen()];
+  const reason=!audio?'An external TNC controls transmission. Use its own test controls.':
+    !['RTS','DTR'].includes(el('ptt').value)?el('ptt').value+' cannot be keyed and released by these tests. Tests require RTS or DTR.':
+    dirty?'Save the profile before testing.':selected?.setup?'Complete device setup and save the profile.':
+    !active?'Activate this profile in Communication ports.':!selected?.rx_only?'Switch to receive only before testing.':
+    !state.devices.audio.includes(selected.audio)||!state.devices.serial.includes(selected.serial)?
+    'Reconnect the saved audio and PTT devices and refresh.':'';
+  el('tests').hidden=mode==='off';
+  el('pttTest').disabled=el('packetTest').disabled=!!reason||profilePending||tuning;
+  el('testHint').textContent=reason;
+  el('testDetail').textContent=!audio?'':'Test PTT keys for 1 second. Test TX sends '+
+    (arq?'a 2-second 1500 Hz tone at the saved drive.':'one AX.25 identification frame.');
+  el('tuneHint').textContent=reason;
+  el('tune').disabled=!hf||!!reason;
+  el('drive_db').disabled=(packetHF||mercury||ardop)&&active&&!selected?.rx_only;
+  el('driveReadout').textContent=el('drive_db').value+' dB';
+  el('ptt').querySelector('[value="CM108"]').disabled=arq;
+  el('audioGroup').hidden = el('audioOptions').hidden = !audio;
+  el('packetTiming').hidden=mode==='off'||!['hf','vhf','uhf'].includes(service(num));
+  el('ftxTemplate').disabled=active||tuning;
+  el('ftxTemplateHelp').textContent=active
+    ?'Deactivate this profile to apply a hardware template.'
+    :'Fills the FTX-1 hardware fields. Edit any field below before saving this profile.';
+  const serialRequired = ['RTS','DTR'].includes(el('ptt').value);
+  const ready = el('audio').value && (!serialRequired || el('serial').value);
+  el('deviceHint').textContent = ready ?
+    'Audio: ' + el('audio').value + ' · RX ' + el('rx_channel').selectedOptions[0].text + ' · PTT ' + el('ptt').value :
+    'Connect the interface and refresh, or choose devices under Advanced settings.';
+  el('save').disabled = audio && !ready && !nameOnlyChange();
+  el('serialGroup').hidden = !(mode === 'serial' || (audio && ['RTS','DTR'].includes(el('ptt').value)));
+  el('rateGroup').hidden = mode !== 'serial';
+  el('tcpGroup').hidden = mode !== 'tcp';
+  const speed = state.bands[el('band').value];
+  const modem=ardop?'ARDOP HF '+el('bandwidth').value+' Hz max':mercury?'Mercury HF '+el('bandwidth').value+' Hz':fm?'VARA FM '+el('fmMode').selectedOptions[0].text:arq?'VARA HF '+el('bandwidth').value+' Hz':speed?speed+' baud AFSK':'Legacy 9600 baud';
+  el('modem').textContent=((mercury||ardop)?'':arq?'Xara · ':'Dire Wolf · ')+modem+' · LinBPQ port '+num;
+  const profile = state.profiles[el('saved').value] || {name:'',mode:'audio',setup:true};
+  el('beacon').hidden=arq || mode==='off';
+  el('saveBeacon').hidden=el('saveHint').hidden=!(profile.setup && profile.name && profile.name===el('name').value.trim());
+  const custom=el('beacon_override').value.trim();
+  const status=el('beacon_enabled').value!=='yes'?'Off':
+    audio&&el('operation').value==='rx'?'Paused (receive only)':
+    dirty||!enabled(profile.name)?'Scheduled when saved and active':'Scheduled';
+  el('beacon-status').textContent=status+' / '+(custom?'Custom message':'Station default');
+  preview(state.station,custom||state.station.beacon_message,'profile-preview');
+  el('switchMode').hidden = dirty || !enabled(profile.name) || profile.mode !== 'audio';
+  el('switchMode').textContent = profile.rx_only ? 'Enable receive and transmit' : 'Switch to receive only';
+  el('hint').textContent = dirty ? 'Save changes before selecting this profile in Communication ports.' :
+    profile.setup ? 'Review the detected settings and save this profile.' :
+    enabled(profile.name) ? 'Active on port '+profile.rf_port : 'Available on port '+profile.rf_port;
+}
+document.addEventListener('input',e=>{
+ if(e.target.id!=='drive_db')onlyDrive=false;
+},true);
+function edit() {
+  onlyDrive=false;
+  el('tuneResult').textContent='';
+  const profile = state.profiles[el('saved').value] || {name:'',mode:'audio',setup:true};
+  const defaults = {beacon_enabled:'no',beacon_minutes:30,beacon_to:'BEACON',txdelay:300,persist:63,slottime:100,txtail:100,band:'VHF',interface:'internal',rx_channel:'mono',rate:9600,port:8001,ptt:'RTS'};
+  for (const key of fields) {
+    if (key !== 'serial') el(key).value = profile[key] ?? defaults[key] ?? '';
+  }
+  serialChoices(profile.serial || '');
+  el('drive_db').min=profile.modem==='mercury'?-20:-30;
+  el('drive_db').value=profile.drive_db ?? -12;
+  el('bandwidth').value=['mercury','ardop','xara500'].includes(profile.modem)?profile.bandwidth:500;
+  el('fmMode').value=profile.modem==='xarafm'?profile.bandwidth:'narrow';
+  portChoices(profile.rf_port);
+  if (profile.baud === 9600) el('band').value = '';
+  el('operation').value = profile.rx_only || profile.setup || profile.mode !== 'audio' ? 'rx' : 'tx';
+  if (profile.setup) suggest(true);
+  if(location.hash==='#beacon'){
+    el('beacon').open=true;
+    requestAnimationFrame(()=>el('beacon').scrollIntoView());
+  }
+  el('advanced').open = profile.mode !== 'audio';
+  dirty = !profile.name;
+  el('msg').textContent = '';
+  el('testResult').textContent = '';
+  groups();
+  originalFields=settingsFingerprint();
+}
+let profilePending=false;
+async function request(data, refreshOnly=false, snapshot=null) {
+  if(profilePending)return;
+  profilePending=true;
+  const selected = state ? el('saved').value : null;
+  const controls = document.querySelectorAll('button,select,input,textarea');
+  controls.forEach(control => control.disabled = true);
+  el('testHint').textContent=data?.action==='test'?'Test in progress…':'Loading radio settings…';
+  try {
+    const options = data ? {method:'POST',headers:{'X-COTO-Action':'radio','Content-Type':'application/json'},body:JSON.stringify(data)} : {};
+    let result=snapshot;
+    if(!result){
+      const response=await fetch('/radio-api',options);
+      result=await response.json();
+      if(!response.ok)throw Error(result.error||response.status);
+      if(data)notifyRadios();
+    }
+    if(!result.station.port_name_1)throw Error('Refresh after the station update.');
+    state = result;
+    el('audios').replaceChildren(...state.devices.audio.map(name => new Option(name,name)));
+    if (refreshOnly) serialChoices(el('serial').value);
+    const active=state.profiles[data?.name||state.active];
+    el('active').textContent=state.enabled.length?state.enabled.map(name=>{
+      const p=state.profiles[name];
+      return 'Port '+p.rf_port+' · '+name+' · '+(p.rx_only?'Receive only':p.mode==='audio'?'RX/TX':'KISS');
+    }).join('  /  '):'Network only';
+    el('saved').replaceChildren(...Object.keys(state.profiles).filter(k=>state.profiles[k].mode!=='off')
+      .sort((a,b) => a.localeCompare(b,'en',{sensitivity:'base',numeric:true}))
+      .map(n => new Option(n,n)));
+    if (!el('saved').options.length || (selected === '' && refreshOnly)) {
+      el('saved').add(new Option('New profile',''));
+    }
+    const preferred=data?.new_name ?? data?.profile?.name ?? selected;
+    el('saved').value = [...el('saved').options].some(o=>o.value===preferred)
+      ? preferred : state.enabled.includes(state.active)?state.active:el('saved').options[0].value;
+    if (refreshOnly && el('mode').value === 'audio') suggest();
+    if (!refreshOnly) edit();
+    if (data?.action === 'test') {
+      el('testResult').textContent = data.test === 'ptt' ?
+        'One-second pulse complete. PTT released.' : data.test==='tone'?'Two-second tone played at '+active.drive_db+' dB. PTT released.':'One '+nodeCall()+' frame played. PTT released.';
+    }
+    el('msg').textContent = data?.action==='delete'?'Profile deleted.':data?.action==='rename'?'Profile renamed.':data?.action==='beacon'?'Beacon settings saved.':refreshOnly ? 'Device list refreshed.' :
+      data?.action === 'save' && data.from_name && data.from_name!==data.profile.name ? 'Profile renamed.' :
+      data?.action === 'save' ? (enabled(data.profile.name) ? 'Active profile saved.' : 'Profile saved. Activate it in Communication ports.') : '';
+  } catch (error) {
+    el('msg').textContent = error.message;
+    if (data?.action === 'test') el('testResult').textContent = error.message;
+  } finally {
+    profilePending=false;
+    controls.forEach(control => control.disabled = false);
+    if (state) groups();
+    else {el('pttTest').disabled=el('packetTest').disabled=true;el('testHint').textContent='Radio settings unavailable. Reload this page.';}
+  }
+}
+let onlyDrive=false;
+el('drive_db').oninput=()=>{
+ if(tuning){
+  if(!acceptLevels)return;
+  queuedLevel=Number(el('drive_db').value);
+  el('driveReadout').textContent=queuedLevel+' dB';
+  sendLevels();
+  return;
+ }
+ if(!dirty)onlyDrive=true;
+ dirty=true;
+ groups();
+};
+el('drive_db').onchange=async()=>{
+ const p=state.profiles[el('saved').value];
+  if(!dirty||!onlyDrive||!p||!enabled(p.name)||(p.band!=='HF'&&p.modem!=='xarafm')||tuning)return;
+ const db=Number(el('drive_db').value);
+ const out=el('tuneResult');
+ out.textContent='Saving drive…';
+ await request({action:'save',profile:{...p,drive_db:db},token:state.test_token});
+ out.textContent=dirty?el('msg').textContent:'Saved · '+db+' dB';
+};
+for (const key of [...fields,'bandwidth','fmMode']) el(key).oninput = () => {dirty = true; groups()};
+el('fmMode').onchange=()=>{el('operation').value='rx';dirty=true;groups()};
+el('rfPort').onchange=changePort;
+el('mode').onchange=()=>{portChoices(Number(el('rfPort').value));changePort()};
+el('band').onchange=()=>{el('frequency').value='';changePort()};
+el('operation').onchange = () => {dirty = true; groups()};
+function testRadio(test) {
+  const profile = state.profiles[chosen()];
+  if(el(test==='ptt'?'pttTest':'packetTest').disabled || dirty || !enabled(chosen()) || !profile?.rx_only)return;
+  const description = test==='tone'?'Key PTT and send a 2-second 1500 Hz tone at '+profile.drive_db+' dB':
+    test === 'ptt' ? 'Key PTT for one second' :
+    'Send one '+nodeCall()+' identification frame at ' + profile.baud + ' baud';
+  if (!confirm(description + ' on ' + chosen() + '? Confirm dummy load and minimum power.')) return;
+  el('testResult').textContent = 'Testing…';
+  request({action:'test', name:chosen(), test, token:state.test_token});
+}
+let tuning=false, tuneTimer, tuneGeneration=0;
+const tuneBtn=el('tune');
+let acceptLevels=false,queuedLevel=null,sending=false;
+async function sendLevels(){
+ if(sending)return;
+ sending=true;
+ const token=state.test_token;
+ try{
+  while(acceptLevels && queuedLevel!==null && token===state.test_token){
+   const drive_db=queuedLevel;
+   queuedLevel=null;
+   await tuneAPI({action:'tune_level',name:chosen(),token,drive_db});
+   await new Promise(resolve=>setTimeout(resolve,65));
+  }
+ }catch(e){
+  if(acceptLevels && token===state.test_token)tuneAction({action:'tune_stop'});
+ }finally{
+  sending=false;
+  if(acceptLevels && queuedLevel!==null)sendLevels();
+ }
+}
+async function tuneAPI(action){
+ const controller=new AbortController();
+ const timeout=setTimeout(()=>controller.abort(),4000);
+ try{
+  const response=await fetch('/radio-api',{method:'POST',signal:controller.signal,
+   headers:{'X-COTO-Action':'radio','Content-Type':'application/json'},body:JSON.stringify(action)});
+  const data=await response.json();
+  if(!response.ok)throw Error(data.error||'Check radio PTT.');
+  return data;
+ }finally{clearTimeout(timeout)}
+}
+function lockTune(on){
+ tuning=on;
+ document.querySelectorAll('button,select,input,textarea').forEach(c=>{
+  if(c===tuneBtn||c===el('drive_db'))return;
+  if(on && !c.disabled){c.dataset.tuneLock='1';c.disabled=true}
+  if(!on && c.dataset.tuneLock){delete c.dataset.tuneLock;c.disabled=false}
+ });
+ el('drive_db').disabled=on&&!acceptLevels;
+ tuneBtn.setAttribute('aria-pressed',String(on));
+ tuneBtn.disabled=false;
+ if(on)el('testHint').textContent='Stop Tune before starting another test.';else groups();
+}
+async function tuneAction(action){
+ const id=++tuneGeneration;
+ clearTimeout(tuneTimer);
+ const out=el('tuneResult');
+ if(action.action!=='tune_status'){
+  acceptLevels=false;
+  queuedLevel=null;
+  el('drive_db').disabled=true;
+ }
+ if(action.action==='tune_stop'){
+  tuneBtn.textContent='Stopping…';
+  tuneBtn.disabled=true;
+ }
+ if(action.action==='test'){
+  lockTune(true);
+  tuneBtn.textContent='Stop · starting…';
+  out.textContent='Requesting tone…';
+ }
+ try{
+  const res=await tuneAPI(action);
+  if(res.test_token)state.test_token=res.test_token;
+  if(id!==tuneGeneration)return;
+  acceptLevels=res.active && res.remaining>0;
+  if(!res.active){
+   queuedLevel=null;
+   if(!res.error && Number.isInteger(res.drive_db)){
+    state.profiles[chosen()].drive_db=res.drive_db;
+    el('drive_db').value=res.drive_db;
+   }else el('drive_db').value=state.profiles[chosen()].drive_db;
+  }
+  lockTune(res.active);
+  if(!res.active)notifyRadios();
+  if(res.active){
+   tuneBtn.textContent='Stop · '+Math.ceil(res.remaining)+' s';
+   out.textContent='Transmitting · '+(['xara500','mercury','ardop'].includes(state.profiles[chosen()].modem)?1500:1700)+' Hz · '+res.drive_db+' dB';
+   tuneTimer=setTimeout(()=>tuneAction({action:'tune_status'}),350);
+  }else out.textContent=res.error||'PTT released · saved '+state.profiles[chosen()].drive_db+' dB';
+ }catch(error){
+  if(id!==tuneGeneration)return;
+  out.textContent=error.message+' Check PTT. The Pi limits Tune to 25 seconds.';
+  tuneBtn.disabled=false;
+  tuneBtn.textContent='Stop · check radio';
+  if(action.action==='test'){
+   await tuneAction({action:'tune_stop'});
+   if(!tuning)out.textContent=error.message+' Check radio and refresh.';
+  }
+  else tuneTimer=setTimeout(()=>tuneAction({action:'tune_status'}),800);
+ }
+}
+tuneBtn.onclick=()=>{
+ if(tuning){tuneAction({action:'tune_stop'});return}
+ const p=state.profiles[chosen()];
+ if(dirty||!p||!enabled(p.name)||!p.rx_only||p.mode!=='audio'||p.band!=='HF'||!['RTS','DTR'].includes(p.ptt))return;
+ tuneAction({action:'test',name:p.name,test:'tune',drive_db:p.drive_db,token:state.test_token});
+};
+window.addEventListener('pagehide',()=>{
+ if(tuning)fetch('/radio-api',{method:'POST',keepalive:true,headers:{'X-COTO-Action':'radio','Content-Type':'application/json'},body:JSON.stringify({action:'tune_stop'})}).catch(()=>{});
+});
+el('pttTest').onclick = () => testRadio('ptt');
+el('packetTest').onclick = () => testRadio(['xara500','xarafm','mercury','ardop'].includes(state.profiles[chosen()].modem)?'tone':'packet');
+el('ftxTemplate').onclick=()=>{
+ if(enabled(chosen())||tuning||profilePending||el('mode').value!=='audio')return;
+ const detected=state.hardware_templates?.ftx1||{};
+ const values={model:'FTX-1',interface:'internal',rx_channel:'left',ptt:'RTS',
+  audio:detected.audio||''};
+ for(const [field,value] of Object.entries(values))el(field).value=value;
+ serialChoices(detected.serial||'');
+ onlyDrive=false;
+ dirty=true;
+ groups();
+ el('msg').textContent=detected.audio
+  ?'FTX-1 template applied. Review the hardware fields and save the profile.'
+  :'FTX-1 defaults applied. Connect the radio and select its audio and serial devices before saving.';
+};
+el('interface').onchange = () => { suggest(true); dirty = true; groups(); };
+el('new').onclick = () => {
+  if (!el('saved').querySelector('option[value=""]')) el('saved').add(new Option('New profile',''));
+  el('saved').value = '';
+  edit();
+  el('name').focus();
+};
+el('deleteProfile').onclick=()=>{
+ const name=chosen();
+ if(!name||enabled(name)||tuning||profilePending)return;
+ const assigned=Object.values(state.assigned||{}).includes(name);
+ const note=assigned?' LinBPQ may briefly restart to update the port.':'';
+ if(!confirm('Delete the saved profile '+name+'?'+note))return;
+ request({action:'delete',name,token:state.test_token});
+};
+el('saved').onchange = edit;
+el('refresh').onclick = () => request(null,true);
+function saveProfile(profile) {
+  const fromName=chosen();
+  const current=state.profiles[fromName||profile.name];
+
+  if (enabled(fromName||profile.name) && current.rx_only && !profile.rx_only &&
+      !confirm('Enable normal LinBPQ transmissions on ' + chosen() + '? This persists after reboot.')) return;
+  if(enabled(fromName||profile.name)&&profile.mode!=='off'&&
+   ['rf_port',...beaconFields,...(profile.mode==='audio'?['frequency','bandwidth']:[]),...(!['vara','fm','mercury','ardop'].includes(service(profile.rf_port))?['txdelay','persist','slottime','txtail']:[])].some(k=>String(profile[k])!==String(current[k]))&&
+   !confirm('Apply port changes and restart LinBPQ? Existing sessions will disconnect.'))return;
+  if(enabled(fromName||profile.name) && profile.beacon_enabled==='yes' && (profile.mode!=='audio'||!profile.rx_only) &&
+    !confirm('Schedule automatic RF beacons every '+profile.beacon_minutes+' minutes?'))return;
+  request({action:'save',profile,from_name:fromName,token:state.test_token});
+}
+el('switchMode').onclick = () => {
+  const active = state.profiles[chosen()];
+  saveProfile({...active,rx_only:!active.rx_only});
+};
+el('saveBeacon').onclick = () => {
+  const beacon=Object.fromEntries(beaconFields.map(k=>[k,el(k).value.trim()]));
+  request({action:'beacon',name:el('saved').value,beacon,token:state.test_token});
+};
+el('save').onclick = () => {
+  if(nameOnlyChange()){
+    request({action:'rename',name:chosen(),new_name:el('name').value.trim(),token:state.test_token});
+    return;
+  }
+  const profile = Object.fromEntries(fields.map(key => [key,el(key).value.trim()]));
+  if (!chosen() && Object.hasOwn(state.profiles,profile.name)) {
+    el('msg').textContent = 'Choose a unique name or select the saved profile to edit it.';
+    return;
+  }
+  if(profile.mode!=='off')profile.rf_port=Number(el('rfPort').value);
+  profile.modem = 'direwolf';
+  if(profile.mode==='audio'&&profile.band==='HF')profile.drive_db=Number(el('drive_db').value);
+  profile.rx_only = el('operation').value === 'rx';
+  if(profile.mode==='audio' && ['vara','fm','mercury','ardop'].includes(service(profile.rf_port))){
+    profile.modem=service(profile.rf_port)==='ardop'?'ardop':service(profile.rf_port)==='mercury'?'mercury':service(profile.rf_port)==='fm'?'xarafm':'xara500';
+    profile.drive_db=Number(el('drive_db').value);
+    profile.bandwidth=profile.modem==='xarafm'?el('fmMode').value:Number(el('bandwidth').value);
+    profile.beacon_enabled='no';
+  }
+  if (profile.mode === 'audio' && !profile.band && state.profiles[el('saved').value]?.baud === 9600) {
+    delete profile.band;
+    profile.baud = 9600;
+  }
+  saveProfile(profile);
+};
+watchRadios(()=>!tuning&&!profilePending&&state?.test_token,data=>{
+ if(!dirty){request(null,false,data);return}
+ const key=chosen();
+ if(JSON.stringify(data.station)===JSON.stringify(state.station)&&
+    JSON.stringify(data.profiles[key])===JSON.stringify(state.profiles[key])&&
+    data.enabled.includes(key)===enabled(key)){
+  state.test_token=data.test_token;
+  state.enabled=data.enabled;
+  state.active=data.active;
+  el('msg').textContent='Other ports changed. Your edits are preserved.';
+ }else el('msg').textContent='This profile or its port changed in another tab. Your edits are preserved. Reload before saving.';
+});
+request();
+</script></html>

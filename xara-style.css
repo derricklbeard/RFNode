@@ -1,0 +1,20 @@
+@font-face{font-family:Relay;src:url("/coto-relay.ttf") format("truetype");font-display:swap}
+html[data-coto-bpq]{
+ color-scheme:dark;
+ --bg:var(--c0b1820);--card:var(--c132a36);--line:var(--c38515b);
+ --text:var(--ceef6f6);--dim:var(--c9eb7c2);--accent:var(--c76e6bf);
+ --good:var(--c72ebc2);--warn:var(--cffc481);--bad:var(--hot);
+ --bar:var(--c173442);--led-off:var(--c30414a);--band:var(--heading);
+ --mono:Consolas,monospace;accent-color:var(--accent)
+}
+header{border-color:var(--accent);letter-spacing:.06em}
+.brand,h2{font-family:Relay,var(--mono);font-weight:400;text-transform:uppercase}
+.brand{color:var(--title);font-size:20px;letter-spacing:.1em}
+h2{color:var(--heading);font-size:15px}
+.card{border-radius:0;border-left:3px solid var(--accent)}
+.tile,.bar,.led,.btn{border-radius:2px}
+.tile b,.peer,.calls{color:var(--accent)}
+.led.ptt.on,.led.busy.on{color:var(--c0a2a29)}
+html[data-coto-bpq="Dead Air"] :is(.brand,h2){
+ mask-image:repeating-linear-gradient(167deg,#000 0 4px,#0008 4.2px,#000 4.8px 8px)
+}

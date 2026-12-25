@@ -1,0 +1,220 @@
+"""Private, demand-driven spectrum and receive-only KISS observer."""
+from collections import deque
+import base64, json, math, socket, threading, time, secrets, os, re
+
+class Spectrum:
+    def __init__(self):
+        import ctypes as c
+        self.lib=lib=c.CDLL('libfftw3f.so.3')
+        self.input=(c.c_float*8192)()
+        self.out=(c.c_float*8194)()
+        self.math=c.CDLL(os.path.join(os.path.dirname(__file__),'scope_math.so'))
+        self.math.window_samples.argtypes=[c.c_char_p,c.POINTER(c.c_float),c.POINTER(c.c_float)]
+        self.math.levels.argtypes=[c.POINTER(c.c_float),c.POINTER(c.c_ubyte)]
+        self.math.window_samples.restype=self.math.levels.restype=None
+        self.levels=(c.c_ubyte*512)()
+        self.window=(c.c_float*8192)(*[.5-.5*math.cos(2*math.pi*i/8192) for i in range(8192)])
+        lib.fftwf_plan_dft_r2c_1d.restype=c.c_void_p
+        self.plan=c.c_void_p(lib.fftwf_plan_dft_r2c_1d(8192,self.input,self.out,64))
+        if not self.plan: raise MemoryError()
+    def close(self):
+        self.lib.fftwf_destroy_plan(self.plan)
+    def row(self,blocks):
+        samples=b''.join(b for b,_ in blocks)[-16384:]
+        if len(samples)!=16384:raise ValueError('Incomplete audio block')
+        self.math.window_samples(samples,self.window,self.input)
+        self.lib.fftwf_execute(self.plan)
+        self.math.levels(self.out,self.levels)
+        return bytes(self.levels)
+
+def frame(data):
+    if not data or data[0]!=0:return
+    b=data[1:].replace(b'\xdb\xdc',b'\xc0').replace(b'\xdb\xdd',b'\xdb')
+    path=[]
+    for i in range(0,70,7):
+        a=b[i:i+7]
+        if len(a)!=7:return
+        call=''.join(chr(x>>1) for x in a[:6]).rstrip()
+        if not call or not call.isascii() or not call.isalnum():return
+        ssid=(a[6]>>1)&15
+        path.append(call+(f'-{ssid}' if ssid else ''))
+        if a[6]&1:break
+    else:return
+    tail=b[i+7:]
+    if len(path)<2 or not tail:return
+    ctl=tail[0]
+    kind='I' if not ctl&1 else ('RR','RNR','REJ','SREJ')[(ctl>>2)&3] if ctl&3==1 else {
+        3:'UI',47:'SABM',99:'UA',67:'DISC',15:'DM',135:'FRMR'}.get(ctl&239,'U')
+    # Only UI text is unambiguous without tracking connected-mode state.
+    info=''.join(chr(v) if 32<=v<=126 else '.' for v in tail[2:162]) if kind=='UI' and tail[1:2]==b'\xf0' else ''
+    return [int(time.time()),path[1],','.join([path[0]]+path[2:]),kind,len(b),info]
+
+class ModemEvents:
+    """Retain recent modem diagnostics while forwarding output to the journal."""
+    def __init__(self, pipe, mercury):
+        self.events=deque(maxlen=40)
+        self.snr=deque(maxlen=300)
+        threading.Thread(target=self.read,args=(pipe,mercury),daemon=True).start()
+
+    def read(self, pipe, mercury):
+        with pipe:
+            for raw in pipe:
+                text=raw.decode(errors='replace').strip()
+                print(text,flush=True)
+                stamp=int(time.time())
+                if mercury:
+                    match=re.search(r'DECODED FRAME .*?SNR: (-?[0-9.]+) dB|Station ID heard: .*? [(](-?[0-9.]+) dB[)]',text)
+                    if match:
+                        try:self.snr.append([stamp,float(match[1] or match[2])])
+                        except ValueError:pass
+                if (not mercury and text or mercury and
+                    any(key in text for key in ('[WRN]','[ERR]','[arq]','[tcp-ctl]','[audio-cap]','DECODED FRAME'))):
+                    self.events.append([stamp,text[-300:]])
+
+    def data(self):
+        # Copy under the GIL since the modem's output reader appends concurrently.
+        events=self.events.copy()
+        points=self.snr.copy()
+        return {'events':list(events),'snr':list(points)}
+
+def tx_peak(folder):
+    try:
+        tune=json.loads((folder/'tune.json').read_bytes())
+        if tune['deadline']>time.monotonic():
+            return tune.get('tx_peak')
+    except (OSError,ValueError,KeyError):pass
+    try:
+        test=json.loads((folder/'tx-test.json').read_bytes())
+        return test['peak'] if test['deadline']>time.monotonic() else None
+    except (OSError,ValueError,KeyError):return None
+
+class Monitor:
+    def __init__(self,folder,endpoint,profile,events=None):
+        self.events=events
+        self.path=folder/'scope.sock'
+        self.path.unlink(missing_ok=True)
+        self.sock=socket.socket(socket.AF_UNIX)
+        self.sock.bind(str(self.path))
+        self.path.chmod(0o660)
+        self.sock.listen(5)
+        self.endpoint=None if profile.get('modem') in ('mercury','ardop') else endpoint
+        self.info={'name':profile['name'],'baud':profile.get('baud'),'modem':profile.get('modem','direwolf'),'bandwidth':profile.get('bandwidth'),'session':secrets.token_hex(6)}
+        self.deadline=0
+        self.pending=deque(maxlen=12)
+        self.rows=[deque(maxlen=25),deque(maxlen=25)]
+        self.frames=deque(maxlen=30)
+        self.stop=threading.Event()
+        self.thread=threading.Thread(target=self.serve,daemon=True)
+        self.thread.start()
+
+    def close(self):
+        self.stop.set()
+        try:self.sock.shutdown(socket.SHUT_RDWR)
+        except OSError:pass
+        self.sock.close()
+        self.thread.join(1)
+        self.path.unlink(missing_ok=True)
+
+    def serve(self):
+        fft=kiss=None
+        seq=count=retry=0
+        last=[0.0,0.0]
+        deadlines=[0.0,0.0]
+        recent=deque(maxlen=9)
+        sample_index=0
+        error=''
+        try:
+            while not self.stop.is_set():
+                now=time.monotonic()
+                active=now<self.deadline
+                if not active:
+                    self.deadline=0
+                    if kiss:kiss.close();kiss=None
+                    if fft:fft.close();fft=None
+                    self.pending.clear()
+                    self.frames.clear()
+                    for rows in self.rows:rows.clear()
+                    recent.clear()
+                elif not fft and not error:
+                    try:fft=Spectrum()
+                    except (OSError,AttributeError,MemoryError):error='Spectrum library unavailable'
+                if self.endpoint and active and not kiss and now>=retry:
+                    retry=now+3
+                    try:
+                        # Separate loopback source keeps this observer out of LinBPQ link detection.
+                        kiss=socket.create_connection(('127.0.0.1',self.endpoint),.15,('127.0.0.2',0))
+                        kiss.setblocking(False)
+                        partial=b''
+                    except OSError:kiss=None
+                if kiss:
+                    try:
+                        chunk=kiss.recv(16384)
+                        if not chunk:raise OSError()
+                        *items,partial=(partial+chunk).split(b'\xc0')
+                        if len(partial)>1024:partial=b''
+                        for item in items:
+                            packet=frame(item)
+                            if packet:
+                                count+=1
+                                self.frames.append([count,*packet])
+                    except BlockingIOError:pass
+                    except OSError:kiss.close();kiss=None
+                while self.pending:
+                    recent.append(self.pending.popleft())
+                    sample_index+=1
+                    if len(recent)<9:continue
+                    selected=[i for i,hop in enumerate((5,3)) if now<deadlines[i] and sample_index%hop==0]
+                    if not selected:continue
+                    seq+=1
+                    encoded=base64.b64encode(fft.row(recent)).decode() if fft else ''
+                    row=[seq,max(p for _,p in recent),encoded]
+                    for i in selected:
+                        last[i]=now
+                        self.rows[i].append(row)
+                self.sock.settimeout((.04 if now<deadlines[1] else .08) if active else None)
+                try:client,_=self.sock.accept()
+                except TimeoutError:continue
+                with client:
+                    client.settimeout(.3)
+                    try:
+                        req=b''
+                        while b'\r\n\r\n' not in req and len(req)<4096:
+                            part=client.recv(4096)
+                            if not part:break
+                            req+=part
+                        if not req.startswith(b'GET '):continue
+                        fast=int(b'x-coto-scope-fast: 1' in req.lower().split(b'\r\n')[1:])
+                        deadlines[fast]=time.monotonic()+1.8
+                        self.deadline=max(deadlines)
+                        query=req.split(b' ')[1].partition(b'?')[2]
+                        cursor=next((v[6:] for v in query.split(b'&') if v.startswith(b'after=')),b'').split(b'-')
+                        a=b=0
+                        if len(cursor)==3 and cursor[0].decode('ascii','ignore')==self.info['session']:
+                            a,b=[int(v) if v.isdigit() and len(v)<12 else 0 for v in cursor[1:]]
+                        linked=bool(kiss)
+                        if not self.endpoint:
+                            try:linked='BPQ linked' in self.path.with_name('interface').read_text()
+                            except OSError:linked=False
+                        rows=[x for x in self.rows[fast] if x[0]>a]
+                        if b'bins=512' not in query.split(b'&'):
+                            # Older open monitor tabs draw a fixed 256-bin canvas.
+                            rows=[[n,p,base64.b64encode(base64.b64decode(v)[::2]).decode()] for n,p,v in rows]
+                        telemetry=None
+                        if b'status=1' in query.split(b'&'):
+                            telemetry=self.events.data() if self.events else {}
+                            telemetry['tx_peak']=tx_peak(self.path.parent)
+                            if self.info['modem']=='direwolf':
+                                try:
+                                    preview=json.loads(self.path.with_name('tx-spectrum.json').read_bytes())
+                                    if preview['expires']>time.monotonic():telemetry['tx_spectrum']=preview
+                                except (OSError,ValueError,KeyError):pass
+                        body=json.dumps(dict(self.info,telemetry=telemetry,frames=[x for x in self.frames if x[0]>b],rows=rows,
+                            live=time.monotonic()-last[fast]<1,connected=linked,error=error),separators=(',',':')).encode()
+                        client.sendall(b'HTTP/1.0 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n'%len(body)+body)
+                    except (OSError,IndexError):pass
+        except OSError:
+            if not self.stop.is_set():raise
+        finally:
+            if kiss:kiss.close()
+            if fft:fft.close()
+            self.deadline=0

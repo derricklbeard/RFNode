@@ -1,0 +1,36 @@
+table inet coto
+flush table inet coto
+table inet coto {
+ chain safari_prerouting {
+  type nat hook prerouting priority dstnat; policy accept;
+  iifname "wg44" ip daddr 44.27.141.173 tcp dport 80 redirect to :18080
+  iifname "wg44" ip daddr 44.27.141.173 tcp dport 8010 redirect to :18010
+  iifname "wg44" ip daddr 44.27.141.173 tcp dport 443 redirect to :8443
+ }
+ chain private_input {
+  type filter hook input priority -5; policy accept;
+  iifname "lo" accept
+  iifname "wg44" tcp dport 8443 ct original proto-dst 443 accept
+  iifname "wg44" tcp dport 18080 ct original proto-dst 80 ct state new limit rate over 12/second burst 24 packets drop
+  iifname "wg44" tcp dport 18080 ct original proto-dst 80 accept
+  iifname "wg44" tcp dport 18010 ct original proto-dst 8010 ct state new meter telnet_rate { ip saddr timeout 2m limit rate over 6/minute burst 5 packets } drop
+  iifname "wg44" tcp dport 18010 ct original proto-dst 8010 accept
+  tcp dport { 8443,18010,18080 } drop
+  iifname "wg44" ip daddr 44.27.141.173 udp dport 10093 limit rate 80/second burst 120 packets accept
+  udp dport { 81,10093,11093,12000-12007 } drop
+  iifname "wg44" ip daddr 44.27.141.173 udp dport 51820 accept
+  iifname "wg44" ct state established,related accept
+  iifname "wg44" drop
+  iifname "wg0" ip saddr 10.77.0.0/24 ip daddr 10.77.0.1 tcp dport { 22,443 } accept
+  iifname "wg0" drop
+  udp dport 51820 drop
+  tcp dport { 8000, 8001, 8002, 8004, 8005, 8300-8301, 8310-8311, 8601-8632, 8008, 8010, 8011, 8514-8564 } drop
+  iifname "wlan0" ip saddr 192.168.4.0/22 ip daddr 192.168.4.0/22 tcp dport 443 accept
+  iifname "wlan0" ip saddr 192.168.4.0/22 ip daddr 192.168.4.0/22 tcp dport 22 accept
+  tcp dport { 22,443 } drop
+ }
+ chain community_output {
+  type filter hook output priority filter; policy accept;
+  ip saddr 44.27.141.173 oifname != "wg44" oifname != "lo" drop
+ }
+}

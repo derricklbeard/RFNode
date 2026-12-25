@@ -1,0 +1,256 @@
+from linkhealth import Health
+import os, subprocess as s, time, secrets, socket, threading, traceback
+from html import escape
+from pathlib import Path
+from http.server import BaseHTTPRequestHandler,HTTPServer
+from urllib.parse import parse_qs
+from ipaddress import ip_address,ip_network
+os.chdir('/opt/coto')
+ip='192.168.50.1'
+ap='K6SPX-COTO-SETUP'
+token=secrets.token_hex(24)
+new=None
+networks=[]
+
+def network_options(scan):
+    signals={}
+    for row in scan.splitlines():
+        try:
+            name,security,strength=row.rsplit(':',2)
+            if not name or name==ap or 'WPA2' not in security or '802.1X' in security or 'EAP' in security:continue
+            signals[name]=max(int(strength),signals.get(name,0))
+        except ValueError:continue
+    return sorted(signals,key=lambda n:(-signals[n],n))
+
+os.environ['LC_ALL']='C'
+password=Path('pass').read_text().strip()
+def log(msg):
+    print(str(msg).replace(password,"[redacted]"),flush=True)
+    if Path("/var/lib/coto-done").exists():return
+    try:
+        p=Path('/boot/firmware/COTO-LOG.TXT')
+        if not p.exists() or p.stat().st_size<65536:
+            with p.open('a') as f:
+                f.write('%ds '%time.monotonic()+str(msg).replace(password,'[redacted]')[:320]+'\n')
+                f.flush()
+                os.fsync(f.fileno())
+    except OSError:pass
+def cmd(*a):
+    try:
+        result=s.run(a,capture_output=True,text=True,timeout=65)
+        if result.returncode and 'load' not in a and 'uuid' not in a and 'delete' not in a:
+            log(a[0]+' '+str(result.returncode)+' '+result.stderr.strip().replace(password,'[redacted]')[:220])
+        return result.stdout.strip()
+    except Exception as e:
+        log(type(e).__name__)
+        return ''
+def nm(*a):return cmd('nmcli',*a)
+def addr():
+    for line in cmd('ip','-4','-o','addr','show','dev','wlan0').splitlines():
+        if ' inet ' in line:return line.split(' inet ')[1].split('/')[0]
+    return ''
+def connected():
+    a=addr()
+    if not a or a==ip or a.startswith('169.254.'):return False
+    try:return Path('/sys/class/net/wlan0/carrier').read_text().strip()=='1'
+    except OSError:return False
+def show(page):
+    try:
+        cmd('/usr/bin/python3','screen.py',page)
+    except Exception:
+        traceback.print_exc()
+def button():
+    try:
+        from gpiozero import Button
+        return Button(24,hold_time=5)
+    except Exception:
+        return None
+class Handler(BaseHTTPRequestHandler):
+    def setup(self):
+        super().setup()
+        self.connection.settimeout(6)
+    def valid(self):
+        return self.headers.get('Host') in (ip,ip+':80') and ip_address(self.client_address[0]) in ip_network(ip+'/24',False)
+    def do_GET(self):
+        if self.headers.get('Host','').lower().split(':')[0] in ('captive.apple.com','www.msftconnecttest.com','connectivitycheck.gstatic.com'):
+            self.send_response(302)
+            self.send_header('Location','http://192.168.50.1/')
+            self.end_headers()
+            return
+        if not self.valid():return self.send_error(403)
+        page="""<!doctype html><meta name=viewport content="width=device-width,initial-scale=1">
+        <title>COTO Wi-Fi</title><style>body{font:18px system-ui;color:#e7f1f6;background:#102534;margin:10% auto;max-width:420px;padding:22px}small{color:#74e0c5;letter-spacing:2px}input,button{box-sizing:border-box;width:100%;padding:14px;border:0;border-radius:8px;font:inherit;margin:8px 0 20px}button{background:#74e0c5;color:#102534;font-weight:bold}</style>
+        <small>K6SPX &nbsp; / &nbsp; COTO</small><h1>Connect to Wi-Fi</h1>
+        <p>Use a 2.4 GHz WPA2 network. Your iPhone will disconnect while the node tries to join.</p>
+        <form method=post action=/join><input type=hidden name=t value="""+token+""">
+        <label>Nearby Wi-Fi<select name=selected style="display:block;width:100%;padding:12px;font:inherit"><option value="">Choose a network</option>"""+''.join('<option value="'+escape(n,quote=True)+'">'+escape(n)+'</option>' for n in networks)+"""</select></label>
+        <details><summary>Enter a hidden or unlisted network</summary><label>Network name<input name=ssid maxlength=32 autocapitalize=none autocorrect=off></label></details>
+        Wi-Fi password<input type=password name=pw required minlength=8 maxlength=63>
+        <button>Save and connect</button></form>145.050 MHz &nbsp; / &nbsp; DM13en"""
+        self.send_response(200)
+        self.send_header('Content-Type','text/html; charset=utf-8')
+        self.send_header('Cache-Control','no-store')
+        self.send_header('Content-Security-Policy',"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'")
+        self.end_headers()
+        self.wfile.write(page.encode())
+    def do_POST(self):
+        global new
+        if not self.valid() or self.path!='/join':return self.send_error(403)
+        try:
+            size=int(self.headers.get('Content-Length','0'))
+            if not 0<size<=2048:raise ValueError()
+            fields=parse_qs(self.rfile.read(size).decode())
+            if fields['t'][0]!=token:raise ValueError()
+            name=fields.get('ssid',[''])[0] or fields.get('selected',[''])[0]
+            pw=fields['pw'][0]
+            if not (1<=len(name.encode())<=32 and 8<=len(pw.encode())<=63 and name.isprintable() and pw.isprintable()):raise ValueError()
+        except (KeyError,ValueError):return self.send_error(400)
+        new=name,pw
+        self.send_response(200)
+        self.send_header('Content-Type','text/plain')
+        self.end_headers()
+        self.wfile.write(b'Joining Wi-Fi. Check the Pi screen for its address. If setup returns, reconnect and retry.')
+def join(name,pw):
+    import uuid
+    uid=str(uuid.uuid4())
+    dest=Path('/etc/NetworkManager/system-connections')/(uid+'.nmconnection')
+    def esc(x):return x.replace('\\','\\\\').replace(' ','\\s')
+    with dest.open('x') as f:
+        os.fchmod(f.fileno(),0o600)
+        f.write(f"""[connection]
+id=coto-{uid[:8]}
+uuid={uid}
+type=wifi
+interface-name=wlan0
+autoconnect=true
+[wifi]
+mode=infrastructure
+powersave=2
+ssid={esc(name)}
+[wifi-security]
+key-mgmt=wpa-psk
+psk={esc(pw)}
+[ipv4]
+method=auto
+[ipv6]
+method=auto
+""")
+    nm('connection','load',str(dest))
+    nm('-w','40','connection','up','uuid',uid)
+    if connected():return
+    nm('connection','delete','uuid',uid)
+    dest.unlink(missing_ok=True)
+def setup():
+    global new,token,networks
+    new=None
+    token=secrets.token_hex(24)
+
+    show('starting')
+    log('Starting 2.4 GHz setup')
+    cmd('rfkill','unblock','wifi')
+    nm('radio','wifi','on')
+    nm('device','set','wlan0','managed','yes')
+    nm('con','delete','id',ap)
+    scan=nm('-t','-e','no','-f','SSID,SECURITY,SIGNAL','device','wifi','list','ifname','wlan0','--rescan','yes')
+    networks=network_options(scan)
+    dns=Path('/etc/NetworkManager/dnsmasq-shared.d')
+    dns.mkdir(exist_ok=True,parents=True)
+    (dns/'coto-setup.conf').write_text('address=/captive.apple.com/www.msftconnecttest.com/connectivitycheck.gstatic.com/192.168.50.1\n')
+    for attempt in range(2):
+        if attempt:
+            nm('con','delete','id',ap)
+        channel=('6','1')[attempt]
+        nm('con','add','type','wifi','ifname','wlan0','con-name',ap,'autoconnect','no','ssid',ap,
+           'wifi.mode','ap','wifi.band','bg','wifi.channel',channel,'wifi.powersave','2',
+           'wifi-sec.key-mgmt','wpa-psk','wifi-sec.proto','rsn','wifi-sec.pairwise','ccmp',
+           'wifi-sec.group','ccmp','wifi-sec.pmf','1','wifi-sec.psk',password,
+           'ipv4.method','shared','ipv4.addresses',ip+'/24','ipv6.method','disabled')
+        if nm('-g','802-11-wireless-security.key-mgmt','con','show','id',ap)!='wpa-psk':
+            log('WPA2 profile check failed on channel '+channel)
+            nm('con','down','id',ap)
+            continue
+        log('Activating WPA2 profile on channel '+channel)
+        nm('-w','35','con','up','id',ap,'ifname','wlan0')
+        for _ in range(8):
+            if addr()==ip:break
+            time.sleep(1)
+        if addr()==ip:break
+        log('AP attempt failed. '+nm('-g','GENERAL.STATE,GENERAL.REASON','device','show','wlan0'))
+    if addr()!=ip:
+        show('failed')
+        log('No setup address. Retrying in 45 seconds.')
+        time.sleep(45)
+        return
+    log('Setup address active')
+    show('setup')
+    with HTTPServer((ip,80),Handler) as http:
+        http.socket.setsockopt(socket.SOL_SOCKET,socket.SO_BINDTODEVICE,b'wlan0\0')
+        log('Safari portal listening on 192.168.50.1')
+        http.timeout=1
+        until=time.monotonic()+900
+        next_check=0
+        displayed='setup'
+        while not new and time.monotonic()<until and addr()==ip:
+            http.handle_request()
+            if time.monotonic()>=next_check:
+                next_check=time.monotonic()+3
+                neighbors=cmd('ip','-4','neigh','show','dev','wlan0')
+                paired=any(line.startswith('192.168.50.') and ' lladdr ' in line
+                           and line.split()[-1] in ('REACHABLE','STALE','DELAY','PROBE')
+                           for line in neighbors.splitlines())
+                page='url' if paired else 'setup'
+                if page!=displayed:
+                    show(page)
+                    displayed=page
+    time.sleep(2)
+    nm('con','down','id',ap)
+    if new:
+        show('joining')
+        join(*new)
+        new=None
+    else:
+        nm('-w','30','dev','connect','wlan0')
+def main():
+    nm('radio','wifi','on')
+    log('COTO portal started')
+    show('starting')
+    btn=button()
+    health=Health()
+    if addr()==ip:
+        setup()
+    if Path('/var/lib/coto-ready').exists():
+        for _ in range(45):
+            if connected():break
+            time.sleep(1)
+    while True:
+        if not connected():
+            if Path('/var/lib/coto-ready').exists() and not (btn and btn.is_held):
+                show('offline')
+                health.offline(time.monotonic(),Path('/var/lib/coto-done').exists(),
+                    lambda: not connected() and addr()!=ip and not (btn and btn.is_held))
+                time.sleep(4)
+                continue
+            health.clear()
+            setup()
+        if not connected():continue
+        Path('/var/lib/coto-ready').touch()
+        show(addr())
+        s.run(['systemctl','start','--no-block','coto-install.service'])
+        prev=''
+        while connected():
+            health.online(time.monotonic())
+            state='ready' if Path('/var/lib/coto-done').exists() else 'bench'
+            if prev!=state+addr():
+                prev=state+addr()
+                show(addr())
+            if btn and btn.is_held:
+                health.clear()
+                setup()
+                break
+            time.sleep(4)
+        if not connected():time.sleep(1)
+if __name__=='__main__':
+    try:main()
+    except Exception as exc:
+        log('Portal exception '+type(exc).__name__+' at line '+str(traceback.extract_tb(exc.__traceback__)[-1].lineno))
+        raise

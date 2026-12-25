@@ -1,0 +1,11 @@
+[Unit]
+Description=COTO Telnet account management
+[Service]
+User=coto-bpq
+Group=coto-bpq
+ExecStart=/usr/bin/python3 -B /usr/local/lib/coto/telnet_users.py
+ProtectSystem=strict
+ReadWritePaths=/var/lib/linbpq
+ProtectHome=yes
+PrivateTmp=yes
+UMask=0077

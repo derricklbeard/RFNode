@@ -1,0 +1,270 @@
+"""Offline Build 29 tests. Only generated credentials, temporary roots and fake services."""
+import base64
+import io
+import json
+import os
+from pathlib import Path
+import shutil
+import socketserver
+import subprocess
+import sys
+import tarfile
+import tempfile
+import types
+import unittest
+from unittest.mock import patch
+
+ROOT=Path(__file__).resolve().parent
+SRC=ROOT/'private'
+sys.path[:0]=[str(SRC),str(ROOT)]
+if os.name=='nt':
+    # Import Linux handlers for their pure validators only.
+    for module in ('pwd','fcntl','termios'):
+        sys.modules[module]=types.ModuleType(module)
+    socketserver.UnixStreamServer=object
+import recovery as r
+import themes
+
+USERS=r.WEB+'users'
+STARTER=r.WEB+'password'
+def encode(obj):
+    return json.dumps(obj).encode()
+
+def archive(files,duplicate=None):
+    raw=io.BytesIO()
+    with tarfile.open(fileobj=raw,mode='w:gz') as t:
+        for name in list(files)+([duplicate] if duplicate else []):
+            info=tarfile.TarInfo(name)
+            info.size=len(files[name])
+            t.addfile(info,io.BytesIO(files[name]))
+    return raw.getvalue()
+
+def openssl(*args,stdin=None):
+    return subprocess.check_output(['openssl',*args],input=stdin,stderr=subprocess.PIPE)
+
+def credentials(password):
+    return b'coto:'+openssl('passwd','-6','-stdin',stdin=password)
+
+def certificates(path):
+    def issue(*args):
+        openssl('req','-new','-newkey','ec','-pkeyopt','ec_paramgen_curve:prime256v1',
+                '-nodes','-x509','-days','2',*args)
+    issue('-subj','/CN=Fixture CA','-keyout',path/'ca.key','-out',path/'ca.pem',
+          '-addext','basicConstraints=critical,CA:TRUE')
+    openssl('x509','-in',path/'ca.pem','-outform','DER','-out',path/'local-ca.der')
+    openssl('req','-new','-newkey','ec','-pkeyopt','ec_paramgen_curve:prime256v1','-nodes',
+            '-subj','/CN=coto.local','-keyout',path/'leaf.key','-out',path/'req')
+    (path/'ext').write_text('subjectAltName=DNS:coto.local,IP:'+r.network.IP+'\n')
+    openssl('x509','-req','-in',path/'req','-CA',path/'ca.pem','-CAkey',path/'ca.key',
+            '-set_serial','42','-days','2','-extfile',path/'ext','-out',path/'leaf.pem')
+    def load(name):return (path/name).read_bytes()
+    return {r.WEB+'cert.pem':load('leaf.pem'),r.WEB+'key.pem':load('leaf.key'),
+            r.WEB+'local-ca.der':load('local-ca.der'),
+            **{r.SAF+item:load(Path(item).name) for item in
+               ['server/leaf.pem','server/leaf.key','server/ca.pem','server/ca.key',
+                'client/ca.pem','client/ca.key']}}
+
+def tunnel(script,name):
+    template=(SRC/script).read_text().split(name+' <<EOF\n',1)[1].split('\nEOF',1)[0]
+    for token in ('$server','$phone','$peer','$pub','$key'):
+        template=template.replace(token,base64.b64encode(bytes(range(32))).decode())
+    return (template+'\n').encode()
+
+class Build(unittest.TestCase):
+    def test_pages(self):
+        helper=(ROOT/'radio-tabs.js').read_text()
+        for page in themes.pages:
+            html=themes.render(SRC/page)
+            self.assertEqual(html.count(helper),int(page in ('dashboard.html','ports.html','radio.html')))
+
+class Recovery(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        with tempfile.TemporaryDirectory() as tmp:
+            cls.certs=certificates(Path(tmp))
+        cls.login=credentials(b'FakeBackup1234\n')
+        cls.current=credentials(b'FakeCurrent1234\n')
+
+    def setUp(self):
+        temp=tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root=root=Path(temp.name)
+        self.commands=[]
+        def fake_run(*args):
+            self.commands.append(args)
+            if args[0]=='nginx' and '-p' in args:
+                config=Path(args[-1]).read_text(encoding='utf8')
+                self.assertNotIn(' /etc/coto-',config)
+                self.assertNotIn('pid /run/',config)
+        self.enterContext(patch.object(r,'run',side_effect=fake_run))
+        self.enterContext(patch.object(r.os,'fchown',create=True))
+        if os.name=='nt':
+            self.enterContext(patch.object(r.os,'fchmod',create=True))
+            self.enterContext(patch.object(r.login,'digest',side_effect=lambda text,salt:
+                openssl('passwd','-6','-salt',salt,'-stdin',stdin=text.encode()+b'\n').decode().strip()))
+        (root/'var/backups').mkdir(parents=True)
+        for name in r.FILES|r.APPS|{r.PUBLIC_CA,'var/lib/coto-done'}:
+            (root/name).parent.mkdir(parents=True,exist_ok=True)
+            if name not in r.OPTIONAL:(root/name).touch()
+        for name in (*r.CONFIGS,'vpn.sh','activate44.sh','bpq32.cfg'):
+            shutil.copyfile(SRC/name,root/r.LIB/name)
+        (root/USERS).write_bytes(self.current)
+        (root/STARTER).write_bytes(b'FakeCurrent1234\n')
+        (root/'var/lib/linbpq/linmail.cfg').write_text(
+            'main :\n{\n  BBSApplNum = 1;\n  BBSName = "TEST";\n  SYSOPCall = "TEST";\n};\n')
+        (root/'var/lib/linbpq/chatconfig.cfg').write_text('Chat :\n{\n  ApplNum = 2;\n};\n')
+        (root/'var/lib/linbpq/UIUtil.cfg').unlink()
+        self.state=json.loads((SRC/'profiles.json').read_bytes())
+        self.state.update(active='FTX-1 HF',enabled=['FTX-1 HF'],pins={'FTX-1 HF':['fake']},services={'6':3})
+        self.state['station']['sysop']='W1ABC'
+        self.files={**self.certs,USERS:self.login,r.RADIO:encode(self.state),
+                    r.SAF+'allowed.map':b'AB12 1;\n',r.SAF+'devices.json':b'{"test":"AB12"}',
+                    r.WG+'wg0.conf':tunnel('vpn.sh','wg0.conf'),
+                    r.WG+'wg44.conf':tunnel('activate44.sh','wg44.conf'),
+                    r.BPQ:(SRC/'bpq32.cfg').read_bytes().replace(b'SECURETELNET=1',b'SECURETELNET=1\n USER=W1ABC,Example1,W1ABC'),
+                    r.USAGE:encode(r.meter.DEFAULT),
+                    r.HISTORY:encode(dict(since=1,days={'2026-01-01':dict(all=3,cell=2,apps={'ssh':1})},
+                                          recent={'300':dict(all=3,cell=2)}))}
+    def snapshot(self):
+        return {p.relative_to(self.root):p.read_bytes() for p in self.root.rglob('*') if p.is_file()}
+
+    def test_selective_restore(self):
+        self.files[STARTER]=b'FakeBackup1234\n'
+        before={n:(self.root/n).stat().st_ino for n in r.CREDENTIALS}
+        r.recover(archive(self.files),self.root,'restore',True)
+        self.assertEqual(before,{n:(self.root/n).stat().st_ino for n in r.CREDENTIALS})
+        self.assertEqual((self.root/USERS).read_bytes(),self.current)
+        self.assertEqual((self.root/STARTER).read_bytes(),b'FakeCurrent1234\n')
+        self.assertFalse(list((self.root/'var/backups').rglob('users')))
+        state=json.loads((self.root/r.RADIO).read_bytes())
+        self.assertEqual((state['active'],state['enabled']),('Network only',[]))
+        self.assertNotIn('pins',state)
+        self.assertEqual(state['services'],{'6':3})
+        self.assertEqual(state['profiles']['FTX-1 VHF']['rx_channel'],'left')
+        self.assertIn(b'USER=W1ABC,Example1,W1ABC',(self.root/r.BPQ).read_bytes())
+        self.assertIn('SYSOPCall = "W1ABC"',(self.root/'var/lib/linbpq/linmail.cfg').read_text())
+        self.assertEqual((self.root/r.PUBLIC_CA).read_bytes(),self.files[r.WEB+'local-ca.der'])
+        self.assertIn(('systemctl','enable','--now','wg-quick@wg44'),self.commands)
+
+    def test_no_starter_or_archived_login(self):
+        (self.root/STARTER).unlink()
+        del self.files[USERS]
+        for action in ('check','restore'):
+            stdin=types.SimpleNamespace(buffer=io.BytesIO(base64.encodebytes(archive(self.files))))
+            with patch.object(sys,'stdin',stdin):
+                r.main([action,'--keep-dashboard-password'],self.root)
+        self.assertFalse((self.root/STARTER).exists())
+        self.assertEqual((self.root/USERS).read_bytes(),self.current)
+
+    def test_full_restore(self):
+        r.recover(archive(self.files),self.root,'restore')
+        self.assertEqual((self.root/USERS).read_bytes(),self.login)
+        self.assertFalse((self.root/STARTER).exists())
+
+    def test_check_only(self):
+        self.files[STARTER]=b'FakeBackup1234\n'
+        before=self.snapshot()
+        r.recover(archive(self.files),self.root,'check')
+        self.assertEqual(before,self.snapshot())
+        self.assertEqual([cmd[0] for cmd in self.commands],['nginx','nginx'])
+
+    def test_phone_pair(self):
+        self.files[r.WG+'coto-phone.conf']=tunnel('vpn.sh','coto-phone.conf')
+        with patch.object(subprocess,'check_output',return_value=base64.b64encode(bytes(range(32)))+b'\n') as wg:
+            r.validate_tunnels(self.files,self.root/r.LIB)
+            self.assertEqual(wg.call_count,2)
+            self.assertEqual(wg.call_args.args[0],['wg','pubkey'])
+            wg.return_value=b'unrelated\n'
+            self.reject(archive(self.files))
+
+    def test_selective_still_validates_other_state(self):
+        del self.files[USERS]
+        self.files[r.RADIO]=encode({**self.state,'services':{'5':9}})
+        before=self.snapshot()
+        with self.assertRaises(ValueError):
+            r.recover(archive(self.files),self.root,'restore',True)
+        self.assertFalse(self.commands)
+        self.assertEqual(before,self.snapshot())
+
+    def test_full_restore_with_starter(self):
+        self.files[STARTER]=b'FakeBackup1234\n'
+        r.recover(archive(self.files),self.root,'restore')
+        self.assertEqual((self.root/STARTER).read_bytes(),self.files[STARTER])
+        self.assertEqual((self.root/USERS).read_bytes(),self.login)
+
+    def test_fresh_install_guards(self):
+        (self.root/'var/lib/coto-done').unlink()
+        self.reject(archive(self.files))
+        (self.root/'var/lib/coto-done').touch()
+        (self.root/r.WG/'wg44.conf').touch()
+        self.reject(archive(self.files))
+        self.assertFalse(self.commands)
+
+    def reject(self,raw):
+        before=self.snapshot()
+        with self.assertRaises((ValueError,KeyError,TypeError,subprocess.CalledProcessError,tarfile.TarError)):
+            r.recover(raw,self.root,'restore')
+        self.assertEqual(before,self.snapshot())
+        self.assertFalse(list((self.root/'var/backups').iterdir()))
+        self.assertFalse(any(cmd[0]=='systemctl' for cmd in self.commands))
+
+    def test_malformed(self):
+        for key,bad in [(USERS,b'coto:$6$'),(USERS,self.login+self.login),(STARTER,b'WrongPassword123\n'),
+                        (r.USAGE,b'{}'),(r.HISTORY,b'{"since":1,"days":{},"recent":{"300":{"all":-1,"cell":0}}}'),
+                        (r.HISTORY,b'{"since":1,"days":{"2026-01-01":{"all":3,"cell":1,"apps":{"ssh":true}}},"recent":{}}'),
+                        (r.RADIO,b'{"active":1,"active":2}'),(r.BPQ,self.files[r.BPQ].replace(b'Example1',b'')),
+                        (r.BPQ,self.files[r.BPQ].replace(b'SECURETELNET=1',b'SECURETELNET=0')),
+                        (r.SAF+'allowed.map',b'ABCD 1;\n'),(r.WEB+'key.pem',self.files[r.SAF+'server/ca.key']),
+                        (r.WG+'wg44.conf',b'broken'),(r.WG+'wg0.conf',b'')]:
+            with self.subTest(key=key):
+                self.reject(archive({**self.files,key:bad}))
+        self.reject(archive(self.files,r.RADIO))
+        self.reject(archive({k:v for k,v in self.files.items() if k!=USERS}))
+        self.reject(b'not a tarball')
+
+    def test_invalid_profiles(self):
+        for change in [dict(services={'1':True}),dict(services={'1':8}),dict(services={'99':3}),
+                       dict(assigned={'5':'unknown'}),dict(enabled=['unknown']),dict(active='unknown')]:
+            self.reject(archive({**self.files,r.RADIO:encode({**self.state,**change})}))
+        self.state['profiles']['FTX-1 HF']['serial']='invalid'
+        self.reject(archive({**self.files,r.RADIO:encode(self.state)}))
+
+    def test_legacy(self):
+        state=self.state
+        state['station'].pop('extra_ports')
+        state['station']['port_order']=[1,2,3,4,5,6]
+        state['profiles']={n:state['profiles'][n] for n in ['Network only','FTX-1 HF']}
+        state['profiles']['FTX-1 HF']['rf_port']=4
+        state['assigned']={'4':'FTX-1 HF'}
+        data=r.read(archive({**self.files,r.RADIO:encode(state)}))
+        self.assertEqual(json.loads(data[r.RADIO])['assigned'],{'5':'FTX-1 HF'})
+
+    def test_application_failure_before_stop(self):
+        (self.root/'var/lib/linbpq/chatconfig.cfg').write_bytes(b'invalid')
+        self.reject(archive(self.files))
+
+    def test_staged_nginx_failure(self):
+        r.run.side_effect=subprocess.CalledProcessError(1,'nginx')
+        self.reject(archive(self.files))
+        self.assertEqual(r.run.call_args.args[0],'nginx')
+
+    def test_backup_failure_restarts_without_writing(self):
+        before=self.snapshot()
+        with patch.object(shutil,'copy2',side_effect=OSError('simulated backup failure')):
+            with self.assertRaises(OSError):
+                r.recover(archive(self.files),self.root,'restore')
+        self.assertEqual(before,self.snapshot())
+        self.assertEqual(self.commands[-1][:2],('systemctl','start'))
+
+    def test_rollback_excludes_credentials(self):
+        def fail(*args):
+            if args[0]=='nginx' and '-p' not in args:raise OSError('simulated failure')
+        r.run.side_effect=fail
+        before=self.snapshot()
+        with self.assertRaises(OSError):
+            r.recover(archive(self.files),self.root,'restore',True)
+        self.assertEqual(before,{k:v for k,v in self.snapshot().items() if 'backups' not in k.parts})
+        self.assertFalse(list((self.root/'var/backups').rglob('users')))
+
+if __name__=='__main__':
+    unittest.main()

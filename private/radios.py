@@ -233,10 +233,14 @@ def service_masks(state):
     settings=state.get('services',{})
     return {str(n):settings.get(str(n),7) for n in range(1,7+len(state['station']['extra_ports']))}
 
-def publish_services(state):
+def validated_masks(state):
     masks=service_masks(state)
     if any(type(v)!=int or not 0<=v<=7 for v in masks.values()):
         raise ValueError('Invalid port service settings.')
+    return masks
+
+def publish_services(state):
+    masks=validated_masks(state)
     payload=bytes(48+masks.get(str(i),7) for i in range(1,33))
     tmp=POLICY.with_suffix('.next')
     tmp.write_bytes(payload)

@@ -73,6 +73,7 @@ js="""<script>
 
 aliases={'142b2e':'0a2a29','245464':'173442','37505e':'38515b','45606b':'9eb7c2','456573':'9eb7c2','b2c8cf':'abc2cb','b2c8d1':'abc2cb'}
 pages=('ports.html','dashboard.html','radio.html','telnet.html','network.html')
+radio_tabs=Path(__file__).with_name('radio-tabs.js').read_text('utf8')
 wave="""<div class="spectrum" title="Receive audio · last 2 seconds · 20 ms peaks">
 <svg aria-hidden="true" viewBox="0 0 300 60" preserveAspectRatio="none">
 <path d="M0 30H300" stroke="var(--rule)"/>
@@ -165,7 +166,8 @@ def render(file):
     else:
         styles=css+hud.splitlines()[1]+forms
     if file.name in ('ports.html','radio.html','dashboard.html'):
-        body=body.replace('<script>','<script>\n'+Path(__file__).with_name('radio-tabs.js').read_text('utf8')+'\n',1)
+        if '<script>' not in body:raise ValueError('Missing radio script in '+file.name)
+        body=body.replace('<script>','<script>\n'+radio_tabs+'\n',1)
     return before+js+'<style>'+style+'/* '+license_text+' */'+styles+'</style>'+body
 
 def write_bpq():

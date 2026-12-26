@@ -26,6 +26,19 @@ over SSH and updates its release record after a successful comparison.
 
 The upstream Xara checkout is maintained separately. To recover the local source modifications, check out commit d4c1ef74196a3e563f07faf44bceb762f8032ea2 from https://github.com/NR5P/xara and apply patches/xara-d4c1ef7.patch from that checkout using git apply. The packaged ARM64 modem binaries are local build inputs.
 
+## First boot
+
+Scan the PiTFT hotspot code, then scan the setup URL or open
+http://192.168.50.1 on the setup network. Select a 2.4 GHz WPA2 network or
+enter its name. Check the hidden-network box only for a nonbroadcast SSID.
+If NetworkManager reconnects to an older network, setup removes the failed
+profile. Hold button B for five seconds to reopen setup.
+
+The display shows the Wi-Fi address while waiting for clock synchronization,
+installing packages or waiting to retry. Only a completed installation shows
+the dashboard URL. Run \`python3 -B test_linkhealth.py\` for offline onboarding
+and network recovery tests.
+
 ## Build 29 recovery
 
 Keep the existing encrypted backup workflow. The recovery helper still receives

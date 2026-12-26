@@ -1,11 +1,13 @@
 from linkhealth import Health
-import os, subprocess as s, time, secrets, socket, threading, traceback
+import os, subprocess as s, time, secrets, socket, traceback
 from html import escape
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler,HTTPServer
 from urllib.parse import parse_qs
 from ipaddress import ip_address,ip_network
-os.chdir('/opt/coto')
+DONE=Path('/var/lib/coto-done')
+STAGE=Path('/run/coto-install-stage')
+CONNECTIONS=Path('/etc/NetworkManager/system-connections')
 ip='192.168.50.1'
 ap='K6SPX-COTO-SETUP'
 token=secrets.token_hex(24)
@@ -22,11 +24,10 @@ def network_options(scan):
         except ValueError:continue
     return sorted(signals,key=lambda n:(-signals[n],n))
 
-os.environ['LC_ALL']='C'
-password=Path('pass').read_text().strip()
+password=None
 def log(msg):
     print(str(msg).replace(password,"[redacted]"),flush=True)
-    if Path("/var/lib/coto-done").exists():return
+    if DONE.exists():return
     try:
         p=Path('/boot/firmware/COTO-LOG.TXT')
         if not p.exists() or p.stat().st_size<65536:
@@ -49,14 +50,20 @@ def addr():
     for line in cmd('ip','-4','-o','addr','show','dev','wlan0').splitlines():
         if ' inet ' in line:return line.split(' inet ')[1].split('/')[0]
     return ''
-def connected():
-    a=addr()
+def connected(a=None):
+    if a is None:a=addr()
     if not a or a==ip or a.startswith('169.254.'):return False
     try:return Path('/sys/class/net/wlan0/carrier').read_text().strip()=='1'
     except OSError:return False
-def show(page):
+def install_page():
+    if DONE.exists():return 'ready'
+    try:stage=STAGE.read_text().strip()
+    except OSError:return 'bench'
+    return stage if stage in ('clock','installing','retry') else 'bench'
+
+def show(page,*args):
     try:
-        cmd('/usr/bin/python3','screen.py',page)
+        cmd('/usr/bin/python3','screen.py',page,*args)
     except Exception:
         traceback.print_exc()
 def button():
@@ -84,7 +91,8 @@ class Handler(BaseHTTPRequestHandler):
         <p>Use a 2.4 GHz WPA2 network. Your iPhone will disconnect while the node tries to join.</p>
         <form method=post action=/join><input type=hidden name=t value="""+token+""">
         <label>Nearby Wi-Fi<select name=selected style="display:block;width:100%;padding:12px;font:inherit"><option value="">Choose a network</option>"""+''.join('<option value="'+escape(n,quote=True)+'">'+escape(n)+'</option>' for n in networks)+"""</select></label>
-        <details><summary>Enter a hidden or unlisted network</summary><label>Network name<input name=ssid maxlength=32 autocapitalize=none autocorrect=off></label></details>
+        <details><summary>Enter a hidden or unlisted network</summary><label>Network name<input name=ssid maxlength=32 autocapitalize=none autocorrect=off></label>
+        <label><input style="width:auto" type=checkbox name=hidden value=yes> This network hides its name</label></details>
         Wi-Fi password<input type=password name=pw required minlength=8 maxlength=63>
         <button>Save and connect</button></form>145.050 MHz &nbsp; / &nbsp; DM13en"""
         self.send_response(200)
@@ -101,23 +109,24 @@ class Handler(BaseHTTPRequestHandler):
             if not 0<size<=2048:raise ValueError()
             fields=parse_qs(self.rfile.read(size).decode())
             if fields['t'][0]!=token:raise ValueError()
-            name=fields.get('ssid',[''])[0] or fields.get('selected',[''])[0]
+            manual=fields.get('ssid',[''])[0]
+            hidden=fields.get('hidden')==['yes']
+            if hidden and not manual:raise ValueError()
+            name=manual or fields.get('selected',[''])[0]
             pw=fields['pw'][0]
             if not (1<=len(name.encode())<=32 and 8<=len(pw.encode())<=63 and name.isprintable() and pw.isprintable()):raise ValueError()
         except (KeyError,ValueError):return self.send_error(400)
-        new=name,pw
+        new=name,pw,hidden
         self.send_response(200)
         self.send_header('Content-Type','text/plain')
         self.end_headers()
         self.wfile.write(b'Joining Wi-Fi. Check the Pi screen for its address. If setup returns, reconnect and retry.')
-def join(name,pw):
+def join(name,pw,hidden=False):
     import uuid
     uid=str(uuid.uuid4())
-    dest=Path('/etc/NetworkManager/system-connections')/(uid+'.nmconnection')
+    dest=CONNECTIONS/(uid+'.nmconnection')
     def esc(x):return x.replace('\\','\\\\').replace(' ','\\s')
-    with dest.open('x') as f:
-        os.fchmod(f.fileno(),0o600)
-        f.write(f"""[connection]
+    data=f"""[connection]
 id=coto-{uid[:8]}
 uuid={uid}
 type=wifi
@@ -125,6 +134,7 @@ interface-name=wlan0
 autoconnect=true
 [wifi]
 mode=infrastructure
+hidden={'true' if hidden else 'false'}
 powersave=2
 ssid={esc(name)}
 [wifi-security]
@@ -134,12 +144,20 @@ psk={esc(pw)}
 method=auto
 [ipv6]
 method=auto
-""")
+"""
+    fd=os.open(dest,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+    try:
+        with os.fdopen(fd,'w',encoding='utf-8',newline='\n') as f:f.write(data)
+    except OSError:
+        dest.unlink(missing_ok=True)
+        raise
     nm('connection','load',str(dest))
     nm('-w','40','connection','up','uuid',uid)
-    if connected():return
+    # NetworkManager can fall back to an older saved network on failure.
+    if connected() and nm('-g','GENERAL.CON-UUID','device','show','wlan0')==uid:return True
     nm('connection','delete','uuid',uid)
     dest.unlink(missing_ok=True)
+    return False
 def setup():
     global new,token,networks
     new=None
@@ -206,11 +224,15 @@ def setup():
     nm('con','down','id',ap)
     if new:
         show('joining')
-        join(*new)
+        if not join(*new):log('Selected Wi-Fi profile did not connect. Removed temporary profile.')
         new=None
     else:
         nm('-w','30','dev','connect','wlan0')
 def main():
+    global password
+    os.chdir('/opt/coto')
+    os.environ['LC_ALL']='C'
+    password=Path('pass').read_text().strip()
     nm('radio','wifi','on')
     log('COTO portal started')
     show('starting')
@@ -222,27 +244,30 @@ def main():
         for _ in range(45):
             if connected():break
             time.sleep(1)
+    offline_shown=False
     while True:
         if not connected():
             if Path('/var/lib/coto-ready').exists() and not (btn and btn.is_held):
-                show('offline')
-                health.offline(time.monotonic(),Path('/var/lib/coto-done').exists(),
+                if not offline_shown:show('offline')
+                offline_shown=True
+                health.offline(time.monotonic(),DONE.exists(),
                     lambda: not connected() and addr()!=ip and not (btn and btn.is_held))
                 time.sleep(4)
                 continue
             health.clear()
+            offline_shown=False
             setup()
         if not connected():continue
+        offline_shown=False
         Path('/var/lib/coto-ready').touch()
-        show(addr())
-        s.run(['systemctl','start','--no-block','coto-install.service'])
-        prev=''
-        while connected():
+        if not DONE.exists():s.run(['systemctl','start','--no-block','coto-install.service'])
+        prev=None
+        while connected(address:=addr()):
             health.online(time.monotonic())
-            state='ready' if Path('/var/lib/coto-done').exists() else 'bench'
-            if prev!=state+addr():
-                prev=state+addr()
-                show(addr())
+            frame=(address,install_page())
+            if prev!=frame:
+                show(*frame)
+                prev=frame
             if btn and btn.is_held:
                 health.clear()
                 setup()
@@ -252,5 +277,5 @@ def main():
 if __name__=='__main__':
     try:main()
     except Exception as exc:
-        log('Portal exception '+type(exc).__name__+' at line '+str(traceback.extract_tb(exc.__traceback__)[-1].lineno))
+        if password:log('Portal exception '+type(exc).__name__+' at line '+str(traceback.extract_tb(exc.__traceback__)[-1].lineno))
         raise

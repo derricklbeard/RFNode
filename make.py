@@ -59,7 +59,10 @@ qr.make()
 q=qr.make_image().convert('RGB')
 scale=165//q.width
 q=q.resize((q.width*scale,q.height*scale),Image.Resampling.NEAREST)
-for page,title,detail in [('setup','SCAN TO JOIN','192.168.50.1'),('joining','JOINING WI-FI','Checking network'),('offline','WI-FI OFFLINE','Hold B for setup'),('bench','WI-FI CONNECTED','Install pending'),('ready','WI-FI CONNECTED','https://coto.local')]:
+for page,title,detail in [('setup','SCAN TO JOIN','192.168.50.1'),('joining','JOINING WI-FI','Checking network'),
+                          ('offline','WI-FI OFFLINE','Hold B for setup'),('bench','WI-FI CONNECTED','Install pending'),
+                          ('clock','WI-FI CONNECTED','Waiting for clock'),('installing','INSTALLING','Keep power on'),
+                          ('retry','INSTALL PAUSED','Retry in 5 minutes'),('ready','WI-FI CONNECTED','https://coto.local')]:
  im=Image.new('RGB',(240,240),bg)
  draw=ImageDraw.Draw(im)
  def label(y,msg,size,color='white'):draw.text((120,y),msg,font=font(size),anchor='mm',fill=color)

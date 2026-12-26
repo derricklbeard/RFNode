@@ -2,6 +2,9 @@
 set -eu
 cd /opt/coto
 [ ! -e /var/lib/coto-done ] || exit 0
+stage=/run/coto-install-stage
+trap 'echo retry > "$stage"' EXIT
+echo clock > "$stage"
 echo 'COTO: waiting for network time synchronization'
 tries=0
 until [ "$(timedatectl show -p NTPSynchronized --value 2>/dev/null || true)" = yes ]; do
@@ -13,6 +16,7 @@ until [ "$(timedatectl show -p NTPSynchronized --value 2>/dev/null || true)" = y
     tries=$((tries + 1))
 done
 echo 'COTO: clock synchronized. Starting package installation.'
+echo installing > "$stage"
 export DEBIAN_FRONTEND=noninteractive
 if [ ! -x /opt/k6spx-coto/bench1/linbpq ]; then
     python3 build.py install
@@ -27,3 +31,5 @@ printf '{"installed":%d,"software":%d,"checked":%d}\n' "$build" "$build" "$(date
 chmod 644 /var/lib/coto-release.json.next
 mv /var/lib/coto-release.json.next /var/lib/coto-release.json
 touch /var/lib/coto-done
+trap - EXIT
+rm -f "$stage"

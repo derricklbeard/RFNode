@@ -1,20 +1,85 @@
 """Offline network health checks. All commands, including reboot, are simulated."""
 import json
+import io
+from urllib.parse import urlencode
 import os
 from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import patch,Mock
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import linkhealth as link
+import portal
 
 WIFI=dict(dst='default',dev='wlan0',flags=[])
 WG=dict(dst='default',dev='wg44',table='44077',flags=[])
 UUID='00000000-0000-0000-0000-000000000001'
 REBOOT=('systemctl','--no-block','reboot')
 RESTART=('systemctl','--no-block','restart','NetworkManager.service')
+
+class Onboarding(unittest.TestCase):
+    def setUp(self):
+        self.root=Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.multiple(portal,DONE=self.root/'done',STAGE=self.root/'stage',
+            CONNECTIONS=self.root,networks=[],new=None,password='fixture-key'))
+        self.enterContext(patch.object(portal,'cmd',side_effect=AssertionError('unexpected command')))
+
+    def request(self,host=portal.ip,client='192.168.50.8',**fields):
+        h=object.__new__(portal.Handler)
+        data=urlencode(fields).encode()
+        h.headers={'Host':host,'Content-Length':str(len(data))}
+        h.path='/join'
+        h.client_address=(client,1234)
+        h.rfile,h.wfile=io.BytesIO(data),io.BytesIO()
+        h.send_error,h.send_response,h.send_header,h.end_headers=Mock(),Mock(),Mock(),Mock()
+        if fields:h.do_POST()
+        else:h.do_GET()
+        return h
+
+    def test_scan_and_portal(self):
+        portal.networks=portal.network_options('Cafe:WPA2:33\nCafe:WPA2:98\nA&B:West:WPA2:85\n'
+            'Open:--:99\nWork:WPA2 802.1X:70\nK6SPX-COTO-SETUP:WPA2:100\n')
+        self.assertEqual(portal.networks,['Cafe','A&B:West'])
+        form=self.request()
+        self.assertIn(b'A&amp;B:West',form.wfile.getvalue())
+        self.assertNotIn(b'fixture-key',form.wfile.getvalue())
+        self.request(host='captive.apple.com').send_response.assert_called_once_with(302)
+        self.request(client='192.168.4.2').send_error.assert_called_once_with(403)
+        fields=dict(t=portal.token,pw='Fixture 123',selected='Cafe')
+        self.request(**dict(fields,t='expired')).send_error.assert_called_once_with(400)
+        self.request(**fields,hidden='yes').send_error.assert_called_once_with(400)
+        self.request(**fields,ssid='é'*17).send_error.assert_called_once_with(400)
+        self.assertIsNone(portal.new)
+        self.request(**fields)
+        self.assertEqual(portal.new,('Cafe','Fixture 123',False))
+        self.request(**fields,ssid='Hidden : WiFi',hidden='yes')
+        self.assertEqual(portal.new,('Hidden : WiFi','Fixture 123',True))
+
+    def test_join_checks_active_uuid(self):
+        profile=self.root/(UUID+'.nmconnection')
+        with patch('uuid.uuid4',return_value=UUID),patch.object(portal,'connected',return_value=True), \
+                patch.object(portal,'nm',return_value='old-profile') as nm:
+            self.assertFalse(portal.join('New WiFi','Fixture 123'))
+            self.assertFalse(profile.exists())
+            nm.assert_called_with('connection','delete','uuid',UUID)
+            nm.return_value=UUID
+            self.assertTrue(portal.join('New WiFi','Fixture 123',True))
+            self.assertIn('hidden=true',profile.read_text())
+            self.assertIn(r'ssid=New\sWiFi',profile.read_text())
+            self.assertNotIn('Fixture',str(nm.call_args_list))
+            if os.name!='nt':self.assertEqual(profile.stat().st_mode&0o777,0o600)
+
+    def test_install_display(self):
+        self.assertEqual(portal.install_page(),'bench')
+        for stage in ('clock','installing','retry'):
+            portal.STAGE.write_text(stage+'\n')
+            self.assertEqual(portal.install_page(),stage)
+        portal.STAGE.write_text('ready')
+        self.assertEqual(portal.install_page(),'bench')
+        portal.DONE.touch()
+        self.assertEqual(portal.install_page(),'ready')
 
 class HealthTests(unittest.TestCase):
     def setUp(self):

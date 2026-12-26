@@ -30,7 +30,7 @@ with PyFatFS(str(img),offset=8388608,read_only=True) as fs:
  assert hashlib.sha256(b).hexdigest().encode() in init
  outer=unpack(b)
 inner=unpack(outer['private.tgz'])
-for page in ('starting','setup','url','joining','offline','bench','ready','failed'):
+for page in ('starting','setup','url','joining','offline','bench','clock','installing','retry','ready','failed'):
  assert len(outer[page+'.raw'])==240*240*2,page
 for char in '0123456789.':
  assert len(outer['glyph'+str(ord(char))])==15*26*2,char
@@ -98,7 +98,7 @@ assert b'--registered' in inner['radios.py'] and not json.loads(inner['profiles.
 print('Image hash',sha)
 assert b'sh /opt/coto/link-logging.sh' in init
 assert b'link-events' in dash and b'15 minutes of stable Wi-Fi' in dash and b'now-self.since>=900' in files['linkhealth.py']
-for n in ['portal.py','linkhealth.py','link-logging.sh']:assert files[n]==P('work',n).read_bytes()
+for n in ['portal.py','screen.py','linkhealth.py','link-logging.sh']:assert files[n]==P('work',n).read_bytes()
 for n in ['status.py','nginx.conf','safari-nginx.conf']:assert files[n]==P('work/private',n).read_bytes()
 fresh=json.loads(inner['profiles.json'])
 sys.path.insert(0,'work/private')

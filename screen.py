@@ -1,4 +1,4 @@
-import spidev,time,sys,os
+import spidev,time,sys
 from pathlib import Path
 import RPi.GPIO as gpio
 gpio.setmode(gpio.BCM)
@@ -30,7 +30,9 @@ page=sys.argv[1]
 if page in ('joining','setup','url','offline','starting','failed'):
     data=Path(page+'.raw').read_bytes()
 else:
-    data=bytearray(Path('ready.raw' if Path('/var/lib/coto-done').exists() else 'bench.raw').read_bytes())
+    stage=sys.argv[2] if len(sys.argv)>2 else ('ready' if Path('/var/lib/coto-done').exists() else 'bench')
+    if stage not in ('bench','clock','installing','retry','ready'):raise ValueError('Unknown installation stage')
+    data=bytearray(Path(stage+'.raw').read_bytes())
     x=(240-len(page)*15)//2
     for char in page:
         g=Path('glyph'+str(ord(char))).read_bytes()

@@ -58,6 +58,19 @@ async function check(modem,fastRate){
  await until(63000);
  assert.equal(draws.length,60000/step+1);
  assert.equal(requests.length,201);
+ // Losing the stream invalidates the last readings and forces a status refresh.
+ let cleared=0;
+ const fields={},node=id=>fields[id]??={style:{}};
+ Object.assign(ctx,{el:node,fetch:async()=>{throw Error('offline')},lastClip:now,
+  renderTelemetry:data=>{assert.equal(Object.keys(data).length,0);cleared++},
+  clearSpectrum:()=>{cleared++}});
+ await ctx.poll(ctx.version);
+ assert.equal(cleared,2);
+ assert.equal(node('conn').textContent,'Offline');
+ assert.equal(ctx.lastStatusPoll,-Infinity);
+ assert.equal(ctx.lastClip,-5000);
+ assert.equal(levels.at(-1),-120);
+ ctx.halt();
  const old=await ctx.readBatch(Response.json({rows:[[1,0,'AP8=']]}));
  assert.deepEqual([...old.rows[0][2]],[0,255]);
  for(const body of ['{}','{"rows":[[1,0,512]]}\nabc','{"rows":[]}\nx','{"rows":[[1,0,1]]}\nx']){
@@ -89,7 +102,49 @@ function checkBands(){
   }
  }
 }
+function checkTelemetry(){
+ const nodes={},el=id=>nodes[id]??={style:{},clientWidth:0,hidden:false};
+ const ctx={el,ardop:false,arqMonitor:true};
+ vm.runInNewContext(src.slice(src.indexOf('let telemetry='),src.indexOf("el('logMode').onchange")),ctx);
+ ctx.renderTelemetry({stamp:1000,snr:[[700,8],[970,-2.5],[1010,11]],tx_peak:0,events:[[970,'decoded']]});
+ assert.equal(el('snrReading').textContent,'-2.5 dB · Last decode');
+ assert.equal(el('txLevel').textContent,'0.0 dBFS · Bench audio');
+ assert.equal(el('modemLog').textContent,'00:16:10  decoded');
+ ctx.renderTelemetry({});
+ assert.match(el('snrReading').textContent,/Waiting/);
+ assert.equal(el('txLevel').textContent,'—');
+ assert.equal(el('txPeak').style.width,'0%');
+ assert.equal(el('modemLog').textContent,'Waiting for modem events');
+}
+function checkGuidesAndHold(){
+ const pattern=[],g={setTransform(){},clearRect(){},beginPath(){},moveTo(){},lineTo(){},
+  stroke(){},save(){},restore(){},setLineDash:d=>pattern.push([...d])};
+ const canvas={clientWidth:600,clientHeight:150,getContext:()=>g};
+ let now=0;
+ const ctx={dw:false,devicePixelRatio:1,document:{},getComputedStyle:()=>({getPropertyValue:()=>''}),
+  performance:{now:()=>now},frequencyAxis(){},el:()=>({}),queueDraw(){}};
+ vm.runInNewContext(src.slice(src.indexOf('function modeGuides'),src.indexOf('function holdSelect'))+
+   src.slice(src.indexOf('function sample('),src.indexOf('function spectrumPlot(')),ctx);
+ ctx.graph(canvas,3000,ctx.modeGuides([1250,1750]));
+ assert.deepEqual(pattern,[[],[6,6],[]]);
+ for(const seconds of [1,2,3,4,5]){
+  vm.runInContext('trace=null;HOLD='+seconds*1000,ctx);
+  now=0;
+  ctx.sample([200],3000,[],-130,.5,-100);
+  // Feed continuous rows. A four-second gap resets a stalled stream.
+  while(now<seconds*1000){
+   now+=100;
+   ctx.sample([100],3000,[],-130,.5,-100);
+  }
+  assert.equal(vm.runInContext('trace.hold[0]',ctx),-30);
+  now+=100;
+  ctx.sample([100],3000,[],-130,.5,-100);
+  assert.equal(vm.runInContext('trace.hold[0]',ctx),-31.5);
+ }
+}
 async function test(){
+ checkTelemetry();
+ checkGuidesAndHold();
  checkBands();
  for(const modem of ['direwolf','mercury','ardop'])for(const fast of [false,true])await check(modem,fast);
 }

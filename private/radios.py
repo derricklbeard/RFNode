@@ -676,6 +676,7 @@ def worker(num,name):
             # Only publish the mode and monotonic time, never profile details.
             running=not missing and child is not None and child.poll() is None
             connected=running and linked(num,station.is_arq(p))
+            if meter and meter.scope:meter.scope.linked=connected
             mode='-'
             if connected and (not xara(p) or live_db is not None):
                 mode='R' if p.get('rx_only') else 'T'

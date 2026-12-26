@@ -63,30 +63,33 @@ class ModemEvents:
                 print(text,flush=True)
                 stamp=int(time.time())
                 if mercury:
-                    match=re.search(r'DECODED FRAME .*?SNR: (-?[0-9.]+) dB|Station ID heard: .*? [(](-?[0-9.]+) dB[)]',text)
+                    match=re.search(r'DECODED FRAME .*?SNR: ([+-]?\d{1,3}(?:\.\d+)?) dB|Station ID heard: .*? [(]([+-]?\d{1,3}(?:\.\d+)?) dB[)]',text)
                     if match:
-                        try:self.snr.append([stamp,float(match[1] or match[2])])
-                        except ValueError:pass
+                        value=float(match[1] or match[2])
+                        if math.isfinite(value):self.snr.append([stamp,value])
                 if (not mercury and text or mercury and
-                    any(key in text for key in ('[WRN]','[ERR]','[arq]','[tcp-ctl]','[audio-cap]','DECODED FRAME'))):
+                    any(key in text for key in ('[WRN]','[ERR]','[arq]','[tcp-ctl]','[audio-cap]','DECODED FRAME','Station ID heard:'))):
                     self.events.append([stamp,text[-300:]])
 
     def data(self):
         # Copy under the GIL since the modem's output reader appends concurrently.
         events=self.events.copy()
-        points=self.snr.copy()
-        return {'events':list(events),'snr':list(points)}
+        data={'events':list(events)}
+        if self.snr:
+            # Both timestamps use the node's clock, even on an offline phone.
+            now=int(time.time())
+            data.update(stamp=now,snr=[p for p in self.snr.copy() if 0<=now-p[0]<300])
+        return data
 
 def tx_peak(folder):
-    try:
-        tune=json.loads((folder/'tune.json').read_bytes())
-        if tune['deadline']>time.monotonic():
-            return tune.get('tx_peak')
-    except (OSError,ValueError,KeyError):pass
-    try:
-        test=json.loads((folder/'tx-test.json').read_bytes())
-        return test['peak'] if test['deadline']>time.monotonic() else None
-    except (OSError,ValueError,KeyError):return None
+    for name,key in [('tune.json','tx_peak'),('tx-test.json','peak')]:
+        try:
+            state=json.loads((folder/name).read_bytes())
+            if not state['deadline']>time.monotonic():continue
+            peak=state.get(key)
+            return peak if type(peak) in (int,float) and -120<=peak<=0 else None
+        except (OSError,ValueError,KeyError,TypeError):continue
+    return None
 
 class Monitor:
     def __init__(self,folder,endpoint,profile,events=None,wake_capture=None):
@@ -99,6 +102,7 @@ class Monitor:
         self.path.chmod(0o660)
         self.sock.listen(5)
         self.endpoint=None if profile.get('modem') in ('mercury','ardop') else endpoint
+        self.linked=False
         self.info={'name':profile['name'],'baud':profile.get('baud'),'modem':profile.get('modem','direwolf'),'bandwidth':profile.get('bandwidth'),'session':secrets.token_hex(6)}
         self.deadline=0
         self.pending=deque(maxlen=12)
@@ -194,10 +198,7 @@ class Monitor:
                         a=b=0
                         if len(cursor)==3 and cursor[0].decode('ascii','ignore')==self.info['session']:
                             a,b=[int(v) if v.isdigit() and len(v)<12 else 0 for v in cursor[1:]]
-                        linked=bool(kiss)
-                        if not self.endpoint:
-                            try:linked='BPQ linked' in self.path.with_name('interface').read_text()
-                            except OSError:linked=False
+                        linked=bool(kiss) if self.endpoint else self.linked
                         rows=[x for x in self.rows[fast] if x[0]>a]
                         args=query.split(b'&')
                         if b'raw=1' in args and b'bins=512' in args:

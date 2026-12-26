@@ -1,6 +1,7 @@
 """Offline Linux RX tests. Synthetic PCM only, no ALSA devices or RF."""
 import base64
 import json
+import io
 import os
 from pathlib import Path
 import socket
@@ -24,6 +25,36 @@ while True:
     os.write(1,block[641:])
     time.sleep(.016)
 """
+
+class Telemetry(unittest.TestCase):
+    def test_snr_and_event_history(self):
+        with patch.object(packet_monitor.threading,'Thread'),patch('builtins.print'), \
+                patch.object(packet_monitor.time,'time',return_value=1000) as clock:
+            events=packet_monitor.ModemEvents(None,True)
+            events.read(io.BytesIO(b'DECODED FRAME 7: 42 bytes, SNR: -5.25 dB\n'
+                                   b'Station ID heard: CALL=N0TEST (+2.5 dB)\n'
+                                   b'DECODED FRAME 8: SNR: -- dB\n'),True)
+            self.assertEqual(events.data()['snr'],[[1000,-5.25],[1000,2.5]])
+            self.assertEqual(len(events.data()['events']),3)
+            for now in (999,1300):
+                clock.return_value=now
+                self.assertEqual(events.data()['snr'],[])
+                self.assertEqual(events.data()['stamp'],now)
+
+    def test_expired_and_missing_bench_audio(self):
+        root=Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(packet_monitor.time,'monotonic',return_value=10))
+        peak=lambda:packet_monitor.tx_peak(root)
+        self.assertIsNone(peak())
+        (root/'tx-test.json').write_text('{"deadline":11,"peak":-6.5}')
+        self.assertEqual(peak(),-6.5)
+        (root/'tune.json').write_text('{"deadline":12,"tx_peak":0}')
+        self.assertEqual(peak(),0)
+        (root/'tx-test.json').write_text('{"deadline":10,"peak":-6.5}')
+        for raw in ('null','{"deadline":12,"tx_peak":true}','{"deadline":12,"tx_peak":NaN}',
+                    '{"deadline":9,"tx_peak":-8}'):
+            (root/'tune.json').write_text(raw)
+            self.assertIsNone(peak())
 
 @unittest.skipUnless(sys.platform=='linux','requires Linux inotify and eventfd')
 class Demand(unittest.TestCase):
@@ -147,6 +178,15 @@ class Demand(unittest.TestCase):
         self.wait(lambda:self.put.call_count>count)
         self.assertNotEqual(self.view()['session'],first['session'])
         self.assertEqual(len(self.processes),2)
+
+    def test_link_state_does_not_depend_on_profile_text(self):
+        self.start('mercury')
+        (self.root/'interface').write_text('BPQ linked / Waiting for BPQ')
+        self.assertFalse(self.scope()['connected'])
+        self.monitor.scope.linked=True
+        self.assertTrue(self.scope()['connected'])
+        self.monitor.scope.linked=False
+        self.assertFalse(self.scope()['connected'])
 
     def test_scope_rates_share_capture_without_dashboard_writes(self):
         self.start('mercury')

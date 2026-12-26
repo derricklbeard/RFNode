@@ -244,6 +244,11 @@ restriction until the mode changes. A manual pause survives recovery.
 Hidden and closed pages stop streaming and polling. Run `node --test test_stream.cjs`
 for offline checks of the shared controller.
 
+The monitors clear current readings on stream loss. ARDOP and Mercury use
+the worker's LinBPQ connection check. Mercury plots reported S/N over the
+last five minutes using the node clock. Run `node test_scope.cjs` and
+`python3 -B test_rx_meter.py` for offline display and telemetry checks.
+
 The dashboard keeps the reader active for three seconds after the last file
 open. Linux inotify watches the port directory because snapshots are replaced
 atomically. Keep nginx file caching disabled for both `/rx/` routes. Any local

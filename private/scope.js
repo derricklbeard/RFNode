@@ -69,7 +69,7 @@ function graph(canvas,span,lines,values){
  g.save();
  if(values&&!dw)g.globalAlpha=.45;
  for(const [index,hz] of (lines||[]).entries()){
-  g.setLineDash(!dw||index===1?[6,6]:[]);
+  g.setLineDash(index===1?[6,6]:[]);
   if(hz<0||hz>span)continue;
   const x=hz*w/span;
   line(x,0,x,h,'rgba(0,0,0,.82)',4);
@@ -212,6 +212,21 @@ if(!dw&&!landing){
  waterfallControls(axis);
  const guides=make('canvas');guides.id='xGuides';el('wf-wrap').append(guides);
  window.cotoPeak=clip;
+ // The native Xara page already reports stale, closed and paused streams.
+ const conn=el('conn');
+ new MutationObserver(()=>{
+  if(conn.classList.contains('up'))return;
+  lastClip=-5000;clip(null);clearSpectrum();
+  for(const id of ['state','level','bps','sn','afc','tries','buffer','modulation'])el(id).textContent='—';
+  el('state').className='state';el('peer').textContent=el('dir').textContent='';
+  for(const id of ['busy','ptt','clip'])el(id).classList.remove('on');
+  for(const id of ['rx','tx']){
+   const meter=el(id);
+   meter.querySelector('.val').textContent='—';
+   meter.querySelector('.fill').style.clipPath='inset(0 100% 0 0)';
+   meter.querySelector('.hold').style.left='-2px';
+  }
+ }).observe(conn,{attributes:true,attributeFilter:['class']});
  window.cotoSpectrum=(v,lo,range,span,edges)=>{
   if(!span||document.hidden)return;
   // Xara UI encodes from -130 dBFS. The waterfall spans 50 dB.
@@ -497,7 +512,8 @@ function renderTelemetry(data){
  }
  if(!arqMonitor){renderTxSpectrum(data.tx_spectrum);return}
  if(ardop)return;
- const points=(data.snr||[]).filter(([stamp])=>stamp>Date.now()/1000-300);
+ const now=Number.isFinite(data.stamp)?data.stamp:Date.now()/1000;
+ const points=(data.snr||[]).filter(([stamp,db])=>Number.isFinite(db)&&stamp<=now&&stamp>now-300);
  const chart=el('snrPlot'),w=chart.clientWidth,h=chart.clientHeight;
  el('snrReading').textContent=points.length?points.at(-1)[1].toFixed(1)+' dB · Last decode':'Waiting for a decoded S/N report';
  if(!w||!h)return;
@@ -515,7 +531,6 @@ function renderTelemetry(data){
   g.strokeStyle=css.getPropertyValue('--line');g.beginPath();g.moveTo(left,py);g.lineTo(w,py);g.stroke();
   g.fillStyle=css.getPropertyValue('--dim');g.fillText(String(db),0,py);
  }
- const now=Date.now()/1000;
  g.fillStyle=css.getPropertyValue('--accent');
  for(const [stamp,db] of points){
   const x=left+Math.max(0,Math.min(1,1-(now-stamp)/300))*(w-left-3);
@@ -616,11 +631,18 @@ async function poll(id){
    reset();session=m.session;
   }
   el('conn').textContent=m.live?'Live':'Waiting';
-  el('signal').textContent=m.error||(m.live&&arqMonitor?'RX · '+(ardop?'ARDOP HF':'Mercury HF')+' · '+m.bandwidth+(ardop?' Hz max':' Hz'):m.live?'RX · '+m.baud+' baud':'Waiting for shared audio');
+  const width=arqMonitor?m.bandwidth:m.baud;
+  const mode=ardop?'ARDOP HF':mercury?'Mercury HF':'Dire Wolf';
+  const units=ardop?' Hz max':mercury?' Hz':' baud';
+  const detail=Number.isFinite(width)&&width>0?width+units:'—';
+  el('signal').textContent=m.error||(m.live?'RX · '+mode+' · '+detail:'Waiting for shared audio');
   if(m.telemetry){lastStatusPoll=started;renderTelemetry(m.telemetry)}
   // Advance the cursor on receipt. Limit playback lag after a slow request.
   if(m.rows.length)seq=m.rows[m.rows.length-1][0];
-  if(!m.live){discardRows();level(0)}
+  if(!m.live){
+   discardRows();lastClip=-5000;level(0);
+   if(!txPreview&&trace)clearSpectrum();
+  }
   else if(m.rows.length){
    pendingRows.push(...m.rows);
    const limit=2*pollInterval/(fastRate?60:100);
@@ -638,6 +660,7 @@ async function poll(id){
  }catch{
   if(id!==version)return;
   discardRows();delay=3000;el('conn').textContent='Offline';el('signal').textContent='Check port activation and shared audio. Retrying…';
+  renderTelemetry({});lastStatusPoll=-Infinity;lastClip=-5000;
   clearSpectrum();el('decodeStatus').textContent='Receiver unavailable';el('peak').style.width='0';clip(-120);
  }finally{
   clearTimeout(abort);

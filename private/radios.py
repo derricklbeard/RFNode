@@ -1,5 +1,6 @@
 """Radio profiles for the localhost KISS port. No radio driver runs by default."""
 import ipaddress
+from contextlib import contextmanager
 import json
 import os
 import re
@@ -447,6 +448,25 @@ def activate(state,name,replace):
 def by_port(state):
     return {state['profiles'][name]['rf_port']:state['profiles'][name] for name in state['enabled']}
 
+# These settings belong to the dashboard or LinBPQ, not the modem command.
+METADATA={'frequency','model',*station.TIMES,*station.BEACON}
+
+def modem_changed(before,after):
+    if before==after:return False
+    if before is None or after is None:return True
+    return any(before.get(k)!=after.get(k) for k in (before.keys()|after.keys())-METADATA)
+
+def affected_ports(old,new,prior,updated):
+    changed={i for i in old.keys()|new.keys() if modem_changed(old.get(i),new.get(i))}
+    address_changed=station.address(prior)!=station.address(updated)
+    registration_changed=station.xara_registered(prior)!=station.xara_registered(updated)
+    for num,p in new.items():
+        # Only Xara and Dire Wolf receive a node address at startup.
+        if p['mode']!='audio':continue
+        if address_changed and (xara(p) or not station.is_arq(p)):changed.add(num)
+        if registration_changed and xara(p):changed.add(num)
+    return changed
+
 def safe(state,p):
     try:
         return state.get('pins',{}).get(p['name'])==identify(p)
@@ -543,18 +563,17 @@ def worker(num,name):
             p=state['profiles'].get(name)
             if name not in state['enabled'] or not p or p['rf_port']!=num:return
             missing=not safe(state,p)
+            changed=modem_changed(previous,p)
             if missing:
                 stop()
                 child=None
-                previous=None
                 rx_meter.put("offline")
             elif drive_only(previous,p) and child and child.poll() is None:
                 # A drive-only edit never closes BPQ's command or data socket.
-                previous=p
                 live_db=None
-            elif p!=previous or (child and child.poll() is not None):
+            elif changed or (child and child.poll() is not None):
                 stop()
-                if previous!=p:
+                if changed:
                     shared=True
                 elif shared and p['mode']=='audio':
                     shared=False
@@ -580,7 +599,7 @@ def worker(num,name):
                     meter=rx_meter.Monitor(env,child,None if xara(p) else (work,station.endpoint(num),p,events))
                 else:
                     rx_meter.put('offline' if p['mode']=='audio' else 'off')
-                previous=p
+            previous=p if not missing else None
             if xara(p) and child and live_db!=p['drive_db']:
                 try:
                     control_drive(p['drive_db'])
@@ -633,11 +652,15 @@ def worker(num,name):
         listener.close()
         stop()
 
-def commit(state,prior,updated,changed):
+@contextmanager
+def pause_ports(changed):
     # Stop the old KISS endpoint before changing BPQ's identity or modem settings.
     # Only the worker can create the paused acknowledgement in its runtime directory.
     if station.PAUSE.exists() or station.ACK.exists():
         raise ValueError('Radio is switching. Retry in a moment.')
+    if not changed:
+        yield
+        return
     tmp=station.PAUSE.with_suffix('.new')
     tmp.write_text(json.dumps(sorted(changed)))
     tmp.replace(station.PAUSE)
@@ -646,16 +669,20 @@ def commit(state,prior,updated,changed):
             if station.ACK.exists():break
             time.sleep(.1)
         else:raise ValueError('Could not pause radio. Settings unchanged.')
-        if updated!=prior:station.apply(dict(updated,previous=prior['network']))
-        try:save(state)
-        except OSError:
-            if updated!=prior:station.apply(dict(prior,previous=updated['network']))
-            raise
+        yield
     finally:
         station.PAUSE.unlink(missing_ok=True)
         for _ in range(20):
             if not station.ACK.exists():break
             time.sleep(.05)
+
+def commit(state,prior,updated,changed):
+    with pause_ports(changed):
+        if updated!=prior:station.apply(dict(updated,previous=prior['network']))
+        try:save(state)
+        except OSError:
+            if updated!=prior:station.apply(dict(prior,previous=updated['network']))
+            raise
 
 class ProfileServer(socketserver.UnixStreamServer):
     # Run in the API service's single request loop, including after a browser
@@ -763,7 +790,8 @@ class Handler(BaseHTTPRequestHandler):
             state=read_state()
             prior=station.settings(state)
             if data.get('token')!=Handler.test_token:raise ValueError('Settings changed. Reload first.')
-            old=by_port(state)
+            # Beacon and migration edits can mutate a profile in place.
+            old={num:p.copy() for num,p in by_port(state).items()}
             name=data.get('name') or data.get('profile',{}).get('name')
             previous=state['profiles'][name].copy() if name in state['profiles'] else None
             if data['action']=='services':
@@ -803,6 +831,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not (station.PORT_DEFAULTS.keys()|station.PORT_FORMATS.keys())<=data['station'].keys() or not {'sysop','xara_registered_call'}<=data['station'].keys() or not station.MAP_DEFAULTS.keys()<=data['station'].keys():raise ValueError('Reload Station settings before saving.')
                 if 'extra_ports' not in data['station']:raise ValueError('Refresh Station settings.')
                 new=station.identity(data['station'])
+                if new==state['station']:return self.do_GET()
                 old_kinds=station.kinds(state['station'])
                 if any(station.kinds(new).get(n)!=k for n,k in old_kinds.items()):
                     raise ValueError('Existing port numbers and services are permanent.')
@@ -810,6 +839,7 @@ class Handler(BaseHTTPRequestHandler):
             elif data['action']=='network':
                 if data.get('token')!=Handler.test_token:raise ValueError('Settings changed. Reload first.')
                 state['network']=network.clean(data['network'],state['station']['call'])
+                if state['network']==prior['network']:return self.do_GET()
             elif data['action']=='beacon':
                 if data.get('token')!=Handler.test_token:raise ValueError('Settings changed. Reload first.')
                 p=state['profiles'][data['name']]
@@ -891,8 +921,7 @@ class Handler(BaseHTTPRequestHandler):
             station.migrate(state)
             updated=station.settings(state)
             new=by_port(state)
-            changed={i for i in old.keys()|new.keys() if old.get(i)!=new.get(i)}
-            if data['action']=='station':changed=set(old)|set(new)
+            changed=affected_ports(old,new,prior['station'],updated['station'])
             if data['action']=='restart':changed.add(previous['rf_port'])
             if data['action']=='save' and name in state['enabled'] and not renamed and drive_only(previous,p):
                 save_drive(state,previous,p)

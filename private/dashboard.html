@@ -206,7 +206,7 @@ textarea{font:16px monospace;display:block;width:100%;box-sizing:border-box;resi
 <label>Public map comment (optional)<input name="map_comment" maxlength="80"></label>
 <div class="beacon-preview" id="map-preview" aria-live="polite"></div>
 <small>Only the selected location and comment are used for the map. Beacons keep the station grid. More decimal places reveal a more precise location.</small>
-<p>SSID 0 omits the suffix. Saving a change restarts LinBPQ and interrupts current sessions.</p>
+<p>SSID 0 omits the suffix. If the generated LinBPQ, BBS, Chat or beacon files change, LinBPQ restarts and sessions disconnect.</p>
 <button>Save station settings</button></fieldset><output id="station-result" role="status">Loading…</output></form></details>
 <h2>Radio interface</h2><select id="meter-port" aria-label="Receive waveform radio" hidden></select><div class="grid links"><a href="/communication-ports" target="_blank" rel="noopener">Communication ports</a><a href="/radios" target="_blank" rel="noopener">Manage radio profiles</a></div>
 <h2>Network &amp; access</h2><a href="/network">Manage network services</a>
@@ -423,7 +423,7 @@ stationForm.onsubmit=e=>{
  collectPorts(s);
  if(locating)return;
  if(!mapValue(s)){put('station-result','Check the map location.');return}
- if(confirm((s.xara_registered_call?'Confirm VARA registration for '+s.xara_registered_call+' and enable Xara high speed.\n':'')+el('map-preview').textContent+'\nApply '+s.call.toUpperCase()+' with Sysop '+(s.sysop.trim()||s.call).toUpperCase()+' across all profiles? Changes restart LinBPQ and disconnect sessions.'))
+ if(confirm((s.xara_registered_call?'Confirm VARA registration for '+s.xara_registered_call+' and enable Xara high speed.\n':'')+el('map-preview').textContent+'\nApply '+s.call.toUpperCase()+' with Sysop '+(s.sysop.trim()||s.call).toUpperCase()+' across all profiles? Sessions disconnect if LinBPQ needs to restart.'))
   stationRequest({action:'station',station:s,token:stationToken});
 };
 stationRequest();

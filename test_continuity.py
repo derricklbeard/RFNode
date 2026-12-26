@@ -1,0 +1,332 @@
+"""Offline station and relay tests. Only synthetic state and ephemeral loopback sockets."""
+import asyncio
+import copy
+from email.message import Message
+import io
+import json
+import os
+from pathlib import Path
+import socketserver
+import sys
+import tempfile
+import types
+import unittest
+from unittest.mock import Mock, patch
+
+SRC=Path(__file__).resolve().parent/'private'
+sys.path.insert(0,str(SRC))
+if os.name=='nt':
+    for module in ('pwd','fcntl','termios'):
+        sys.modules[module]=types.ModuleType(module)
+    socketserver.UnixStreamServer=object
+import radios,station,telnet_users,network
+with patch.dict(sys.modules,status_colors=types.SimpleNamespace(PALETTES={'dead-air':('Test','')})):
+    import community
+
+def fixture():
+    state=json.loads((SRC/'profiles.json').read_bytes())
+    profiles=state['profiles']
+    profiles['Example Xara']=dict(profiles['FTX-1 HF'],name='Example Xara',rf_port=1,
+                                  modem='xara500',drive_db=-12,bandwidth=500)
+    profiles['Example Xara'].pop('baud')
+    for key,p in profiles.items():
+        if p['mode']=='off' or 'DigiRig' in key:continue
+        p.pop('setup',None)
+        p.update(audio='Fake'+str(p['rf_port']),serial='/dev/serial/by-id/fake'+str(p['rf_port']))
+        state['enabled'].append(key)
+    state['active']='FTX-1 HF'
+    return station.migrate(state)
+
+class Station(unittest.TestCase):
+    def setUp(self):
+        self.root=Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.state=fixture()
+        self.st=self.state['station']
+        self.pauses=[]
+        self.restarts=[]
+        self.saved=[]
+        self.enterContext(patch.object(station,'PAUSE',self.root/'pause'))
+        self.enterContext(patch.object(station,'ACK',self.root/'ack'))
+        self.enterContext(patch.object(radios.Handler,'test_token','example'))
+        self.enterContext(patch.object(radios,'read_state',side_effect=lambda:copy.deepcopy(self.state)))
+        self.enterContext(patch.object(radios,'save',side_effect=self.saved.append))
+        self.enterContext(patch.object(radios,'POLICY',self.root/'services'))
+        def tick(_):
+            if station.PAUSE.exists():
+                self.pauses.append(json.loads(station.PAUSE.read_bytes()))
+                station.ACK.touch()
+            else:station.ACK.unlink(missing_ok=True)
+        self.enterContext(patch.object(radios.time,'sleep',side_effect=tick))
+        self.enterContext(patch.object(telnet_users,'CONFIG',self.root/'bpq32.cfg'))
+        self.enterContext(patch.object(telnet_users,'restart',side_effect=self.restarts.append))
+        self.enterContext(patch.object(telnet_users,'replace_config',side_effect=lambda raw,path:path.write_bytes(raw)))
+        self.apply=self.enterContext(patch.object(station,'apply',side_effect=telnet_users.reconcile))
+        self.render()
+
+    def render(self):
+        settings=station.settings(self.state)
+        telnet_users.CONFIG.write_bytes(station.render((SRC/'bpq32.cfg').read_bytes(),settings))
+        (self.root/'UIUtil.cfg').write_bytes(station.render_ui(None,settings))
+        for name,body in [('linmail.cfg',b'main :\n{\n  BBSApplNum = 1;\n  BBSName = "TEST";\n  SYSOPCall = "TEST";\n};\n'),
+                          ('chatconfig.cfg',b'Chat :\n{\n  ApplNum = 2;\n};\n')]:
+            (self.root/name).write_bytes(station.render_app(name,body,self.st))
+
+    def request(self,action,**fields):
+        data=json.dumps(dict({'token':radios.Handler.test_token,'action':action},**fields)).encode()
+        h=object.__new__(radios.Handler)
+        h.headers=Message()
+        h.headers['Content-Type']='application/json'
+        h.headers['Content-Length']=str(len(data))
+        h.headers['X-COTO-Action']='radio'
+        h.rfile=io.BytesIO(data)
+        h.do_GET=Mock(return_value=200)
+        h.reply=Mock()
+        h.do_POST()
+        return 200 if h.do_GET.called else h.reply.call_args.args[0]
+
+    def edit(self,**fields):
+        self.assertEqual(self.request('station',station=dict(self.st,**fields)),200)
+
+    def test_identical_submissions_do_nothing(self):
+        self.edit(call=self.st['call'].lower())
+        self.assertEqual(self.request('network',network=self.state['network']),200)
+        self.assertFalse(self.pauses or self.saved or self.restarts)
+        self.apply.assert_not_called()
+        self.assertEqual(radios.Handler.test_token,'example')
+
+    def test_display_only_change(self):
+        self.edit(map_precision=4)
+        self.assertEqual(self.saved[0]['station']['map_precision'],4)
+        self.assertEqual((self.pauses,self.restarts),([],[]))
+
+    def test_sysop_updates_mail_only(self):
+        self.edit(sysop='W1ABC')
+        self.assertEqual(self.pauses,[])
+        self.assertEqual(self.restarts,['stop','start'])
+        self.assertIn('SYSOPCall = "W1ABC"',(self.root/'linmail.cfg').read_text())
+
+    def test_label_changes_bpq_only(self):
+        self.edit(port_name_6='Example FM')
+        self.assertEqual(self.pauses,[])
+        self.assertEqual(self.restarts,['stop','start'])
+        self.assertIn(b'Example FM',telnet_users.CONFIG.read_bytes())
+
+    def test_call_changes_only_xara_and_direwolf(self):
+        self.edit(call='W1ABC')
+        self.assertEqual(self.pauses,[[1,5,6]])
+        self.assertEqual(self.restarts,['stop','start'])
+        self.assertIn(b'NODECALL=W1ABC-7',telnet_users.CONFIG.read_bytes())
+
+    def test_registration_restarts_only_xara(self):
+        self.edit(xara_registered_call=self.st['call'])
+        self.assertEqual(self.pauses,[[1]])
+        self.assertEqual(self.restarts,[])
+
+    def test_beacons(self):
+        self.state['profiles']['FTX-1 HF']['rx_only']=False
+        self.render()
+        self.assertEqual(self.request('beacon',name='FTX-1 HF',beacon=dict(station.BEACON,beacon_enabled='yes')),200)
+        self.assertEqual(self.pauses,[])
+        self.assertEqual(self.restarts,['stop','start'])
+        self.assertIn('Interval = 30;', (self.root/'UIUtil.cfg').read_text())
+
+    def test_explicit_restart_is_preserved(self):
+        self.assertEqual(self.request('restart',name='FTX-1 HF'),200)
+        self.assertEqual(self.pauses,[[5]])
+        self.assertEqual(self.restarts,[])
+
+    def test_public_listener_does_not_restart_bpq(self):
+        self.assertEqual(self.request('network',network=dict(self.state['network'],public=True)),200)
+        self.assertTrue(self.saved[0]['network']['public'])
+        self.assertFalse(self.pauses or self.restarts)
+
+    def test_unrelated_profile_switch_keeps_bpq(self):
+        current=self.state['profiles']['FTX-1 HF']
+        replacement=dict(current,name='Spare',audio='Spare',serial='/dev/serial/by-id/spare')
+        self.state['profiles']['Spare']=replacement
+        with patch.object(radios,'inventory',return_value=dict(audio=['Spare'],serial=[replacement['serial']])), \
+             patch.object(radios,'identify',return_value=['spare']):
+            self.assertEqual(self.request('activate',name='Spare',replace=['FTX-1 HF']),200)
+        self.assertEqual(self.pauses,[[5]])
+        self.assertEqual(self.restarts,[])
+        self.assertIn('FTX-1 VHF',self.saved[0]['enabled'])
+
+    def test_service_masks_are_live(self):
+        masks=radios.service_masks(self.state)
+        masks['6']=1
+        self.assertEqual(self.request('services',services=masks),200)
+        self.assertEqual(radios.POLICY.read_bytes()[5:6],b'1')
+        self.assertFalse(self.pauses or self.restarts)
+        self.apply.assert_not_called()
+
+    def test_save_failure_restores_files(self):
+        before=telnet_users.CONFIG.read_bytes()
+        with patch.object(radios,'save',side_effect=OSError('simulated write failure')):
+            self.assertEqual(self.request('station',station=dict(self.st,call='W1ABC')),503)
+        self.assertEqual(before,telnet_users.CONFIG.read_bytes())
+        self.assertFalse(station.PAUSE.exists() or station.ACK.exists())
+        self.assertEqual(self.pauses,[[1,5,6]])
+
+    def test_stale_and_invalid_edits(self):
+        self.assertEqual(self.request('station',station=self.st,token='stale'),400)
+        self.assertEqual(self.request('station',station=dict(self.st,extra_ports=[])),400)
+        self.assertFalse(self.pauses or self.saved or self.restarts)
+
+    def test_kiss_and_modem_changes(self):
+        ports={5:dict(mode='tcp'),6:dict(mode='serial'),9:dict(mode='audio',modem='xarafm')}
+        self.assertEqual(radios.affected_ports(ports,ports,self.st,dict(self.st,node_ssid=12)),{9})
+        p=self.state['profiles']['FTX-1 HF']
+        self.assertFalse(radios.modem_changed(p,dict(p,frequency='7.1',txdelay=400,model='New')))
+        for key,value in [('audio','Other'),('ptt','DTR'),('rx_only',False),('rx_channel','right')]:
+            self.assertTrue(radios.modem_changed(p,dict(p,**{key:value})))
+
+    def test_worker_keeps_xara_running(self):
+        import rx_meter
+        # Feed the real worker loop a metadata edit, a live drive edit, then shutdown.
+        name='Example Xara'
+        metadata=copy.deepcopy(self.state)
+        metadata['profiles'][name]['frequency']='7.1'
+        drive=copy.deepcopy(metadata)
+        drive['profiles'][name]['drive_db']=-10
+        states=[self.state,metadata,drive,dict(self.state,enabled=[])]
+        (self.root/'p1').mkdir()
+        self.enterContext(patch.multiple(radios,RUN=self.root,DRIVE_ACK=None,DRIVE_PATH=None,ALSA_CONFIG=None))
+        self.enterContext(patch.multiple(radios.radio_tests,TUNE=None,SOCKET=None))
+        self.enterContext(patch.object(rx_meter,'OUT',None))
+        self.enterContext(patch.object(radios.os,'setsid',create=True))
+        self.enterContext(patch.object(radios.signal,'signal'))
+        self.enterContext(patch.object(radios,'read_state',side_effect=states))
+        self.enterContext(patch.object(radios,'safe',return_value=True))
+        self.enterContext(patch.object(radios,'linked',return_value=True))
+        self.enterContext(patch.object(radios.radio_tests,'listen'))
+        self.enterContext(patch.object(radios.radio_tests,'wait_for_test'))
+        self.enterContext(patch.object(rx_meter,'Monitor'))
+        process=self.enterContext(patch.object(radios.subprocess,'Popen'))
+        process.return_value.poll.return_value=None
+        process.return_value.pid=123
+        control=self.enterContext(patch.object(radios,'control_drive'))
+        radios.worker(1,name)
+        process.assert_called_once()
+        self.assertEqual([c.args[0] for c in control.call_args_list],[-12,-10])
+        process.return_value.terminate.assert_called_once()
+
+class Relay(unittest.IsolatedAsyncioTestCase):
+    async def test_live_reconfiguration(self):
+        root=Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(network,'REPORT',root/'report'))
+        self.enterContext(patch.object(network,'STATE',root/'profiles'))
+        self.enterContext(patch.object(community,'STATUS',root/'status'))
+        state=fixture()
+        state['network'].update(public=True,telnet=True)
+        network.STATE.write_bytes(json.dumps(state).encode())
+        listen,connect,sleep=asyncio.start_server,asyncio.open_connection,asyncio.sleep
+        ready,advance=asyncio.Event(),asyncio.Event()
+        servers={}
+        unavailable=set()
+        connections=[]
+        async def echo(reader,writer):
+            try:
+                while buf:=await reader.read(128):
+                    writer.write(buf)
+                    await writer.drain()
+            finally:
+                writer.close()
+        async def bind(handler,host,port,**kw):
+            self.assertEqual(host,network.IP)
+            if port in unavailable:raise OSError('simulated bind failure')
+            srv=await listen(handler,'127.0.0.1',0,**kw)
+            servers[port]=srv
+            return srv
+        async def open_local(server):
+            return await connect('127.0.0.1',server.sockets[0].getsockname()[1])
+        async def backend(host,port,**kw):
+            self.assertEqual((host,port),('127.0.0.1',8010))
+            connections.append(port)
+            return await open_local(bpq)
+        async def wait(delay):
+            if delay!=2:return await sleep(0)
+            ready.set()
+            await advance.wait()
+            advance.clear()
+        async def change():
+            network.STATE.write_bytes(json.dumps(state).encode())
+            ready.clear()
+            advance.set()
+            await asyncio.wait_for(ready.wait(),3)
+        async def page():
+            r,w=await open_local(servers[18080])
+            try:
+                w.write(b'GET / HTTP/1.0\r\n\r\n')
+                return await asyncio.wait_for(r.read(),3)
+            finally:
+                w.close()
+                await w.wait_closed()
+        async def ping():
+            writer.write(b'live')
+            self.assertEqual(await asyncio.wait_for(reader.readexactly(4),3),b'live')
+            self.assertEqual(connections,[8010])
+        self.enterContext(patch.object(asyncio,'start_server',bind))
+        self.enterContext(patch.object(asyncio,'open_connection',backend))
+        self.enterContext(patch.object(asyncio,'sleep',wait))
+        # AXUDP traffic uses fake transports and never leaves the test.
+        transports=[]
+        async def datagram(factory,**kwargs):
+            if kwargs['local_addr'][1] in unavailable:raise OSError('simulated UDP failure')
+            sock=Mock()
+            transports.append(sock)
+            return sock,factory()
+        self.enterContext(patch.object(asyncio.get_running_loop(),'create_datagram_endpoint',datagram))
+        async with await listen(echo,'127.0.0.1',0) as bpq:
+            relay=asyncio.create_task(community.run(*community.snapshot()))
+            try:
+                await asyncio.wait_for(ready.wait(),3)
+                original=servers.copy()
+                reader,writer=await open_local(servers[18010])
+                try:
+                    await ping()
+                    state['station']['map_precision']=4
+                    await change()
+                    await ping()
+                    state['station']['node_alias']='TEST'
+                    await change()
+                    self.assertEqual(servers,original)
+                    self.assertIn(b'TEST / ',await page())
+                    state['network']['public']=False
+                    await change()
+                    self.assertFalse(original[18080].is_serving())
+                    await ping()
+                    state['network']['peers']=[dict(node='W1ABC',ip='8.8.8.8',port=10093,enabled=True)]
+                    unavailable.add(12000)
+                    await change()
+                    self.assertIn('AXUDP',json.loads(network.REPORT.read_bytes())['error'])
+                    transports.pop().close.assert_called_once()
+                    await ping()
+                    unavailable.clear()
+                    await change()
+                    self.assertEqual(len(transports),2)
+                    state['network']['public']=True
+                    unavailable.add(18080)
+                    await change()
+                    self.assertIn('public',json.loads(network.REPORT.read_bytes())['error'])
+                    await ping()
+                    unavailable.clear()
+                    await change()
+                    self.assertFalse(json.loads(network.REPORT.read_bytes())['error'])
+                    self.assertEqual(len(transports),2)
+                    self.assertIn(b'200 OK',await page())
+                    await ping()
+                    state['network']['telnet']=False
+                    await change()
+                    self.assertFalse(original[18010].is_serving())
+                    self.assertEqual(await asyncio.wait_for(reader.read(),3),b'')
+                    self.assertIn(b'200 OK',await page())
+                finally:
+                    writer.close()
+                    await writer.wait_closed()
+            finally:
+                relay.cancel()
+                with self.assertRaises(asyncio.CancelledError):await relay
+        for sock in transports:sock.close.assert_called_once()
+
+if __name__=='__main__':
+    unittest.main()

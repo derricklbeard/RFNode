@@ -19,6 +19,7 @@
 !/radio-tabs.js
 !/test_recovery.py
 !/test_guard.py
+!/test_continuity.py
 !/bpq-style.css
 !/xara-style.css
 !/coto/

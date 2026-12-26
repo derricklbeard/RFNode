@@ -76,3 +76,24 @@ Run `python3 -B test_guard.py` as root inside that VM. The test refuses a
 connected host and uses two new network namespaces with fake interfaces.
 It tests kernel packet delivery and filtering, without starting COTO services
 or using station credentials.
+
+## Station changes and session continuity
+
+Saving the same normalized station or network settings leaves the current edit
+token, workers and configuration files alone. The supervisor pauses only affected
+ports. Changes to the node callsign or SSID restart Dire Wolf and Xara workers.
+A registration change affects Xara only. The modem stays running through edits
+to display labels, frequency metadata, packet timing and beacon settings.
+
+LinBPQ still restarts when its rendered port configuration, BBS, Chat or beacon
+files change. Those restarts can interrupt terminals even when a modem stays
+running. Changing radio hardware on a port with the same rendered configuration
+can replace just that worker. Drive-only Xara adjustments retain their live path.
+
+The relay refreshes station identity without closing listeners. Disabling public
+status leaves Telnet connections open. Disabling Telnet closes its own sessions.
+The existing publication controls and peer allowlist still apply.
+
+Run `python3 -B test_continuity.py -v` with Python 3.11+ for temporary station
+fixtures, simulated modem and LinBPQ operations, and a loopback TCP relay test.
+The test uses ephemeral local ports and fake UDP transports.

@@ -62,7 +62,7 @@
 <details id="advanced"><summary>Advanced settings</summary>
 <label>Connection<select id="mode"><option value="audio">USB audio · software modem</option><option value="serial">Serial KISS TNC</option><option value="tcp">Network KISS TNC</option></select></label>
 <fieldset id="packetTiming"><legend>Packet timing</legend>
-<small>Times use 10 ms steps. Saving active timing or frequency changes restarts LinBPQ.</small>
+<small>Times use 10 ms steps. LinBPQ restarts if the timing or displayed port label changes.</small>
 <label>TX delay (ms)<input id="txdelay" type="number" min="0" max="2550" step="10"></label>
 <label>Persistence (1–255)<input id="persist" type="number" min="1" max="255"></label>
 <label>Slot time (ms)<input id="slottime" type="number" min="10" max="2550" step="10"></label>
@@ -510,7 +510,7 @@ function saveProfile(profile) {
       !confirm('Enable normal LinBPQ transmissions on ' + chosen() + '? This persists after reboot.')) return;
   if(enabled(fromName||profile.name)&&profile.mode!=='off'&&
    ['rf_port',...beaconFields,...(profile.mode==='audio'?['frequency','bandwidth']:[]),...(!['vara','fm','mercury','ardop'].includes(service(profile.rf_port))?['txdelay','persist','slottime','txtail']:[])].some(k=>String(profile[k])!==String(current[k]))&&
-   !confirm('Apply port changes and restart LinBPQ? Existing sessions will disconnect.'))return;
+   !confirm('Apply port changes? Sessions disconnect if LinBPQ needs to restart.'))return;
   if(enabled(fromName||profile.name) && profile.beacon_enabled==='yes' && (profile.mode!=='audio'||!profile.rx_only) &&
     !confirm('Schedule automatic RF beacons every '+profile.beacon_minutes+' minutes?'))return;
   request({action:'save',profile,from_name:fromName,token:state.test_token});

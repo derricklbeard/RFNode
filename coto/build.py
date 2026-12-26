@@ -68,7 +68,7 @@ def install():
     ROOT.mkdir(parents=True)
     (ROOT/'linbpq').write_bytes(data)
     (ROOT/'linbpq').chmod(0o755)
-    for f in ['bpq32.cfg','direwolf.conf.sample','wg44.conf.sample','station.ini','probe.py']:
+    for f in ['bpq32.cfg','probe.py']:
         shutil.copyfile(HERE/f,ROOT/f)
         (ROOT/f).chmod(0o644)
     ROOT.chmod(0o755)

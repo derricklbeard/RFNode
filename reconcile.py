@@ -42,10 +42,14 @@ assert b'APPLICATION 1,BBS,' in inner['bpq32.cfg'] and b'APPLICATION 2,CHAT,' in
 assert b'Type=notify' in inner['coto-profiles.service']
 assert b'After=coto-guard.service coto-profiles.service' in inner['linbpq.service']
 assert b'ExecStartPre=/usr/bin/test -r /run/coto-profiles/services' in inner['linbpq.service']
-for name in ('mercury','ardopcf','xara-arm64.tgz'):
+assert not {'station.ini','direwolf.conf.sample','wg44.conf.sample'} & outer.keys()
+assert not {'scope_math.c','xara-arm64.tgz','xara-monitor','xcheck.py'} & inner.keys()
+assert inner['scope_math.so']==P('work/private/scope_math.so').read_bytes()
+for name in ('mercury','ardopcf','xara'):
  assert hashlib.sha256(inner[name]).hexdigest().encode()+b'  '+name.encode() in inner['setup.sh'],name
 # Match the ARM64 executable verified against Cargo's ALSA + registered build.
-xara=unpack(inner['xara-arm64.tgz'])['xara']
+xara=inner['xara']
+assert inner['xara-LICENSE'] and inner['xara-README.md']
 assert hashlib.sha256(xara).hexdigest()=='34f1c378b8720efc4e5f676209cd82cb7021eb53860b1f7a212933be0ab0956b'
 assert b'COTO_DRIVE_SOCKET' in xara and b'not built with registered features' not in xara
 del xara
@@ -73,7 +77,7 @@ for n,v in files.items():
  if n.endswith('.py'):compile(v,n,'exec')
 paths={}
 for n in inner:
- if n in ('setup.sh','xara-arm64.tgz','profiles.json','bpq32.cfg','local-cert.sh'):continue
+ if n in ('setup.sh','profiles.json','bpq32.cfg','local-cert.sh'):continue
  paths[n]=('/etc/systemd/system/' if n.endswith(('.service','.socket')) else '/usr/local/lib/coto/')+n
 for unit in inner['ip-services'].decode().split():
  assert re.fullmatch(r'[a-zA-Z0-9_-]+',unit)
@@ -88,14 +92,9 @@ paths['portal.py']='/opt/coto/portal.py'
 paths['screen.py']='/opt/coto/screen.py'
 assert b'coto-release.json' in outer['install.sh'] and b'software-build' in dash
 assert outer['install.sh']==P('work/install.sh').read_bytes()
-x=unpack(inner['xara-arm64.tgz'])
-for row in x['SHA256SUMS'].decode().splitlines():
- h,n=row.split()
- assert hashlib.sha256(x[n]).hexdigest()==h
-for n in ['xara','xara-monitor']:
- paths[n]='/usr/local/bin/'+n
- files[n]=x[n]
- assert x[n][18:20]==bytes([183,0])
+paths['xara']='/usr/local/bin/xara'
+assert inner['xara'][18:20]==bytes([183,0])
+assert b'ln -sfn /usr/local/lib/coto/xara /usr/local/bin/xara' in inner['setup.sh']
 for n in ['coto-install.service','coto-portal.service']:paths[n]='/etc/systemd/system/'+n
 assert b'24.85' in inner['radio_tests.py'] and b'25 seconds' in inner['radio.html']
 assert b'tune_level' in inner['radios.py'] and b'DRIVELEVEL' in inner['station.py']

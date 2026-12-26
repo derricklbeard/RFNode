@@ -9,15 +9,15 @@ if not __debug__:raise RuntimeError('Image checks require assertions')
 def sha(p):
  with open(p,'rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
 assert sha('work/raw.img')=='98cc906a3119b9edb3a4ac8d996ceb727a8e4bbfffcf6860f43bd573ca3c992b'
-import io,json,themes
+import io,json,themes,tempfile
 sys.path.insert(0,'work/private')
 import station
 build=P('work/BUILD').read_text().strip()
 if not build.isascii() or not build.isdecimal() or not int(build):raise ValueError('Invalid build')
 themes.write_bpq()
-r=P('work/bundle-'+build)
-r.mkdir(exist_ok=True)
-for name in ['build.py','probe.py','station.ini','direwolf.conf.sample','wg44.conf.sample']:
+staging=tempfile.TemporaryDirectory(dir='work',prefix='bundle-'+build+'-')
+r=P(staging.name)
+for name in ['build.py','probe.py']:
  shutil.copy(P('work/coto')/name,r)
 for n in ['screen.py','portal.py','linkhealth.py','link-logging.sh','starting.raw','failed.raw']:shutil.copy('work/'+n,r)
 shutil.copy('work/bpq',r/'pilinbpq64')
@@ -25,7 +25,19 @@ shutil.copy('work/private/bpq32.cfg',r/'bpq32.cfg')
 (r/'UIUtil.cfg').write_bytes(station.initial_ui(json.loads(P('work/private/profiles.json').read_bytes())))
 (r/'BUILD').write_bytes((build+'\n').encode())
 with tarfile.open(r/'private.tgz','w:gz') as private:
+ # Keep the original upstream archive as a pinned build input. The dashboard
+ # runs inside xara itself. Copy only that executable and its documentation.
+ archive=P('work/private/xara-arm64.tgz')
+ assert sha(archive)=='217e77906c8f79e31a580d4109a7aeb802eca0db8a80c7174ea19409b0fc6c62'
+ with tarfile.open(archive) as source:
+    for name,target in [('xara','xara'),('LICENSE','xara-LICENSE'),('README.md','xara-README.md')]:
+        data=source.extractfile(name).read()
+        info=tarfile.TarInfo(target)
+        info.size=len(data)
+        private.addfile(info,io.BytesIO(data))
  for file in P('work/private').iterdir():
+    if file==archive or file.name=='scope_math.c':continue
+    if file.name in private.getnames():raise ValueError('Duplicate runtime file: '+file.name)
     if file.is_file():
         info=private.gettarinfo(str(file),arcname=file.name)
         info.mode=0o644
@@ -103,6 +115,7 @@ WantedBy=multi-user.target
 with tarfile.open('work/coto.tgz','w:gz') as t:
  for p in sorted(r.iterdir()):
     if p.is_file():t.add(p,arcname=p.name)
+staging.cleanup()
 init="""#!/bin/sh
 set -eu
 cd /boot/firmware

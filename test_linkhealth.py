@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import subprocess
 import unittest
 from unittest.mock import patch,Mock
 
@@ -18,6 +19,37 @@ WG=dict(dst='default',dev='wg44',table='44077',flags=[])
 UUID='00000000-0000-0000-0000-000000000001'
 REBOOT=('systemctl','--no-block','reboot')
 RESTART=('systemctl','--no-block','restart','NetworkManager.service')
+
+class PackageSetup(unittest.TestCase):
+    def test_runtime_install(self):
+        setup=(Path(__file__).resolve().parent/'private/setup.sh').read_text()
+        start=setup.index('install_runtime()')
+        self.assertLess(setup.index('guard-install.sh'),start)
+        self.assertEqual(setup.count('apt-get '),1)
+        script=setup[start:setup.index('\ninstall_runtime\n',start)]
+        # Run only the package function. No host commands are on its PATH.
+        root=Path(self.enterContext(tempfile.TemporaryDirectory()))
+        def stub(name,body):
+            path=root/name
+            path.write_bytes(('#!/bin/sh\n'+body+'\n').encode())
+            path.chmod(0o755)
+        stub('systemctl','echo systemctl "$@"')
+        stub('apt-get','echo apt-get "$@"; exit "$RESULT"')
+        stub('dpkg-query','case " $LIBS " in *" $3 "*) echo installed;; *) exit 1;; esac')
+        def run(libs='',result=0):
+            p=subprocess.run(['sh','-c','set -eu\nPATH=$PWD\n'+script+'\ninstall_runtime\necho done'],
+                             cwd=root,env=dict(os.environ,LIBS=libs,RESULT=str(result)),
+                             capture_output=True,text=True,timeout=10)
+            self.assertEqual(p.returncode,result,p.stderr)
+            return p.stdout.splitlines()
+        apt='apt-get -y --no-install-recommends --no-remove install '
+        fresh=['systemctl mask nginx.service',apt+'nginx libfftw3-single3 libpulse0 socat iw']
+        self.assertEqual(run(result=100),fresh)
+        self.assertEqual(run(),fresh+['done'])
+        for name in ('nginx','iw'):stub(name,'exit 0')
+        self.assertEqual(run('libpulse0'),[apt+'libfftw3-single3 socat','done'])
+        stub('socat','exit 0')
+        self.assertEqual(run('libpulse0 libfftw3-single3'),['done'])
 
 class Onboarding(unittest.TestCase):
     def setUp(self):

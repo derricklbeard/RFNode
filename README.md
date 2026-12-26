@@ -28,6 +28,19 @@ The upstream Xara checkout is maintained separately. To recover the local source
 
 ## First boot
 
+After clock synchronization, the base installer supplies Dire Wolf and
+the firewall tools. With the guard active, setup installs missing nginx,
+FFTW, PulseAudio client, socat and iw packages in one APT transaction.
+Mercury links the client library even when using ALSA. No sound server
+is required.
+
+The Xara dashboard uses the web UI embedded in `/usr/local/bin/xara`.
+The pinned local archive retains the separate passive HF tool
+`xara-monitor` and its diagnostic script. New images include the modem,
+license and upstream README. The sample configs and FFT helper C source
+stay in the checkout. The isolated LinBPQ probe and compiled helper ship
+with the image.
+
 Scan the PiTFT hotspot code, then scan the setup URL or open
 http://192.168.50.1 on the setup network. Select a 2.4 GHz WPA2 network or
 enter its name. Check the hidden-network box only for a nonbroadcast SSID.
@@ -36,8 +49,8 @@ profile. Hold button B for five seconds to reopen setup.
 
 The display shows the Wi-Fi address while waiting for clock synchronization,
 installing packages or waiting to retry. Only a completed installation shows
-the dashboard URL. Run \`python3 -B test_linkhealth.py\` for offline onboarding
-and network recovery tests.
+the dashboard URL. Run `python3 -B test_linkhealth.py` with a POSIX shell
+for offline package, retry, onboarding and network recovery tests.
 
 ## Build 29 recovery
 

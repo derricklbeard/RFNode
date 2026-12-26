@@ -13,6 +13,11 @@ The image tools currently expect this checkout to be named work, alongside an ou
 - work/private/ardopcf, mercury, scope_math.so, xara-arm64.tgz and html.zip
 - outputs/COTO-login.pub containing the deployment SSH public key
 
+The themed pages, LinBPQ and Xara share the bundled Black Ops One font at
+/coto-relay.ttf. Both authenticated web servers allow browsers to cache it
+privately for one day. The generated styles retain the OFL notice. Running
+python work/themes.py also puts a copy beside the local HTML previews.
+
 With those inputs in place, run python work/make.py. The script validates its base image and writes the new image and checksum to outputs. Run python work/reconcile.py for offline image validation. Live reconciliation is specific to the existing COTO installation.
 
 The upstream Xara checkout is maintained separately. To recover the local source modifications, check out commit d4c1ef74196a3e563f07faf44bceb762f8032ea2 from https://github.com/NR5P/xara and apply patches/xara-d4c1ef7.patch from that checkout using git apply. The packaged ARM64 modem binaries are local build inputs.

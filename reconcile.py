@@ -79,8 +79,12 @@ assert fresh['station']['latitude']==fresh['station']['longitude']==''
 assert fresh['station']['map_source']=='grid' and b'LOCATOR=DM13en' in inner['bpq32.cfg']
 assert b'Use My Location' in dash and b'map_precision' in dash
 import themes
-for k in ('station.py','radios.py','profiles.json','dashboard.html','ports.html','radio.html','network.html'):
+assert inner['coto-relay.ttf']==themes.font_path.read_bytes()
+for k in ('station.py','radios.py','profiles.json',*themes.pages):
  assert files[k]==(themes.render(P('work/private')/k).encode() if k.endswith('.html') else P('work/private',k).read_bytes()),k
+for file in ['nginx.conf','safari-nginx.conf']:
+ assert b'sub_filter ' in inner[file] and b'data-xara src="/coto-bpq.js?' in inner[file]
+ assert all(n in inner[file] for n in (b'/coto-xara.css',b'/coto-bpq.css',b'/coto-relay.ttf'))
 if '--live' not in sys.argv:
  print('Offline image verified',sha,len(paths),'runtime files')
  sys.exit()
@@ -94,9 +98,6 @@ profile_bytes=pi('sudo cat /var/lib/coto-profiles/profiles.json')
 state=json.loads(profile_bytes)
 assert state['station']==station.identity(state['station'])
 assert b'coto.bpq.appearance' in inner['dashboard.html'] and b'coto.bpq.appearance' in inner['coto-bpq.js']
-for file in ['nginx.conf','safari-nginx.conf']:
- assert b'sub_filter ' in inner[file] and b'data-xara src="/coto-bpq.js?' in inner[file]
- assert all(n in inner[file] for n in (b'/coto-xara.css',b'/coto-bpq.css',b'/coto-relay.ttf'))
 assert dash.count(b'id="coto-theme"')==1 and b'id="coto-theme"' in dash.split(b'</header>')[0]
 assert state['station']['sysop']==''
 assert pi("sudo grep -E '^  (BBSName|SYSOPCall) =' /var/lib/linbpq/linmail.cfg").count(b'K6SPX')==2

@@ -1,5 +1,6 @@
 """Offline Build 29 tests. Only generated credentials, temporary roots and fake services."""
 import base64
+from contextlib import chdir
 import io
 import json
 import os
@@ -71,11 +72,41 @@ def tunnel(script,name):
     return (template+'\n').encode()
 
 class Build(unittest.TestCase):
+    def check_font(self,source):
+        self.assertEqual(source.count('url("/coto-relay.ttf")'),1)
+        self.assertNotIn('data:font/',source)
+        self.assertIn(themes.license_text,source)
+
     def test_pages(self):
         helper=(ROOT/'radio-tabs.js').read_text()
         for page in themes.pages:
             html=themes.render(SRC/page)
+            self.check_font(html)
             self.assertEqual(html.count(helper),int(page in ('dashboard.html','ports.html','radio.html')))
+
+    def test_shared_font(self):
+        with tempfile.TemporaryDirectory() as tmp,chdir(tmp):
+            out=Path('work/private')
+            out.mkdir(parents=True)
+            for name in ('bpq-style.css','bpq-appearance.js','xara-style.css'):
+                shutil.copyfile(ROOT/name,out.parent/name)
+            themes.write_bpq()
+            self.assertEqual((out/'coto-relay.ttf').read_bytes(),(ROOT/'BlackOpsOne-Regular.ttf').read_bytes())
+            for name in ('coto-bpq.css','coto-xara.css'):
+                self.check_font((out/name).read_text(encoding='utf8'))
+
+    def test_font_cache_scope(self):
+        for name in ('nginx.conf','safari-nginx.conf'):
+            config=(SRC/name).read_text(encoding='utf8')
+            before,route=config.split('location = /coto-relay.ttf {')
+            route=route.split('}',1)[0]
+            self.assertIn('add_header Cache-Control "no-store" always;',before)
+            self.assertIn('auth_basic "COTO private";',before)
+            self.assertNotIn('auth_basic off',route)
+            self.assertIn('default_type font/ttf;',route)
+            self.assertIn('add_header Cache-Control "private, max-age=86400";',route)
+            self.assertIn('add_header X-Frame-Options SAMEORIGIN always;',route)
+            self.assertIn('add_header Referrer-Policy same-origin always;',route)
 
 class Recovery(unittest.TestCase):
     @classmethod

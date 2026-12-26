@@ -105,6 +105,13 @@ only when the dashboard opens that port's RX snapshot or a packet spectrum
 request arrives. Both paths share one reader. Xara uses its native waterfall,
 so its secondary reader is needed only for the dashboard waveform.
 
+All four monitors check usage every 30 seconds while visible. They pause
+when data saver turns on or the meter becomes unavailable, including when
+the reading is at least 35 seconds old. Start stream overrides the current
+restriction until the mode changes. A manual pause survives recovery.
+Hidden and closed pages stop streaming and polling. Run `node --test test_stream.cjs`
+for offline checks of the shared controller.
+
 The dashboard keeps the reader active for three seconds after the last file
 open. Linux inotify watches the port directory because snapshots are replaced
 atomically. Keep nginx file caching disabled for both `/rx/` routes. Any local

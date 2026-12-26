@@ -1,0 +1,132 @@
+"""Offline network health checks. All commands, including reboot, are simulated."""
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+import linkhealth as link
+
+WIFI=dict(dst='default',dev='wlan0',flags=[])
+WG=dict(dst='default',dev='wg44',table='44077',flags=[])
+UUID='00000000-0000-0000-0000-000000000001'
+REBOOT=('systemctl','--no-block','reboot')
+RESTART=('systemctl','--no-block','restart','NetworkManager.service')
+
+class HealthTests(unittest.TestCase):
+    def setUp(self):
+        root=Path(self.enterContext(tempfile.TemporaryDirectory()))
+        if not hasattr(os,'fchmod'):self.enterContext(patch.object(os,'fchmod',create=True))
+        self.enterContext(patch.object(os,'sync',create=True))
+        self.enterContext(patch('builtins.print'))
+        self.enterContext(patch.object(link.time,'monotonic',side_effect=lambda:self.now))
+        self.wg=self.enterContext(patch.object(link,'tunnel',return_value=('Recent',15)))
+        self.commands=[]
+        self.routes=json.dumps([WIFI,WG])
+        self.state='30 (disconnected)'
+        self.enterContext(patch.object(link,'run',side_effect=self.run_command))
+        self.health=link.Health(root,root/'status.json')
+
+    def run_command(self,*args):
+        self.commands.append(args)
+        if args[:2]==('ip','-j'):return self.routes
+        if args[:2]==('nmcli','-g'):
+            return {'GENERAL.STATE':self.state,'GENERAL.CON-UUID':UUID,
+                    'connection.type':'802-11-wireless'}[args[2]]
+        return ''
+
+    def tick(self,now,online=True,installed=True,down=lambda:True):
+        self.now=now
+        if online:self.health.online(now)
+        else:self.health.offline(now,installed,down)
+        return json.loads(self.health.status.read_text())
+
+    def test_tables_and_interfaces(self):
+        for rows,expected in [
+            ([],('Missing','Missing')),
+            ([dict(WIFI,table='main'),dict(WG,table=44077)],('Present','Present')),
+            ([dict(WIFI,table=254),dict(WG,table='main')],('Present','Missing')),
+            ([dict(WIFI,dev='eth0'),WG],('Missing','Present')),
+            ([dict(WIFI,flags=['linkdown']),dict(WG,flags=['dead'])],('Missing','Missing')),
+            ([dict(WIFI,type='unreachable'),dict(WG,type='blackhole')],('Missing','Missing'))]:
+            self.routes=json.dumps(rows)
+            self.assertEqual(link.default_routes(),expected)
+        for bad in (None,'','not json','{}','[{}]'):
+            self.routes=bad
+            self.assertEqual(link.default_routes(),('Unknown','Unknown'))
+
+    def test_route_loss_and_stale_handshake_are_independent(self):
+        self.tick(0)
+        self.commands.clear()
+        self.routes=json.dumps([WG])
+        self.tick(29)
+        self.assertFalse(self.commands)
+        s=self.tick(30)
+        self.assertEqual((s['wifi'],s['route'],s['wg_route'],s['tunnel']),
+                         ('Connected','Missing','Present','Recent'))
+        self.assertEqual(self.tick(660)['events'],s['events'])
+        self.routes=json.dumps([WIFI])
+        self.wg.return_value=('Stale',360)
+        s=self.tick(690)
+        self.assertEqual((s['route'],s['wg_route'],s['tunnel'],s['age']),
+                         ('Present','Missing','Stale',360))
+        self.assertIn('Wi-Fi IPv4 default route / Present',[e['detail'] for e in s['events']])
+        self.wg.return_value=('Unconfigured',None)
+        self.assertIsNone(self.tick(720)['wg_route'])
+        self.assertEqual(self.commands,[('ip','-j','-N','-4','route','show','table','all','exact','default')]*4)
+        self.assertFalse(self.health.lock.exists())
+
+    def test_brief_outage(self):
+        self.tick(0)
+        self.commands.clear()
+        s=self.tick(5,False)
+        self.assertEqual((s['wifi'],s['route'],s['wg_route']),('Offline',None,None))
+        self.tick(32,False)
+        self.assertFalse(self.commands)
+        s=self.tick(33)
+        self.assertEqual(s['route'],'Present')
+        self.assertEqual(s['events'][0]['detail'],'Wi-Fi restored after 28s')
+
+    def test_stages_and_reboot_guard(self):
+        self.tick(0)
+        self.commands.clear()
+        self.tick(10,False)
+        self.tick(39,False)
+        self.assertFalse(self.commands)
+        self.tick(40,False)
+        self.assertIn(('nmcli','-w','0','connection','up','uuid',UUID,'ifname','wlan0'),self.commands)
+        self.tick(130,False)
+        self.assertIn(('nmcli','device','wifi','rescan','ifname','wlan0'),self.commands)
+        self.tick(309,False)
+        self.assertNotIn(RESTART,self.commands)
+        self.tick(310,False)
+        self.assertEqual(self.commands.count(RESTART),1)
+        self.tick(609,False)
+        self.assertNotIn(REBOOT,self.commands)
+        self.assertTrue(self.tick(610,False)['guard'])
+        self.tick(620)
+        self.tick(621,False)
+        self.tick(1221,False)
+        self.assertEqual(self.commands.count(REBOOT),1)
+        self.tick(1230)
+        self.assertTrue(self.tick(2129)['guard'])
+        self.assertFalse(self.tick(2130)['guard'])
+
+    def test_associating_fallback_and_recovery_before_restart(self):
+        self.tick(0,False)
+        self.state='70 (connecting)'
+        self.tick(30,False)
+        self.assertEqual(len(self.commands),1)
+        self.state='30 (disconnected)'
+        self.tick(60,False)
+        self.assertIn(('nmcli','-w','0','device','connect','wlan0'),self.commands)
+        self.tick(300,False,down=lambda:False)
+        self.assertNotIn(RESTART,self.commands)
+        self.tick(600,False,installed=False)
+        self.assertNotIn(REBOOT,self.commands)
+        self.assertFalse(self.health.lock.exists())
+
+if __name__=='__main__':unittest.main()

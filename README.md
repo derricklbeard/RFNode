@@ -105,6 +105,19 @@ Run `python3 -B test_continuity.py -v` with Python 3.11+ for temporary station
 fixtures, simulated modem and LinBPQ operations, and a loopback TCP relay test.
 The test uses ephemeral local ports and fake UDP transports.
 
+## Network health
+
+While Wi-Fi has carrier and an IPv4 address, the portal checks the local
+routing tables at the existing 30-second handshake check. The dashboard
+shows the main IPv4 default on wlan0 and, when wg44 is up and configured,
+the 44Net default in table 44077. Present means the route exists. The check
+sends no traffic and does not verify Internet reachability. Unknown means
+the route query failed or its output could not be read.
+
+Route changes appear in network history. Only loss of Wi-Fi carrier or a
+usable IPv4 address starts Wi-Fi recovery. Run python3 -B test_linkhealth.py
+for offline route, retry and reboot-guard simulations with mocked commands.
+
 ## On-demand receive monitoring
 
 Each active audio port keeps its modem running. The secondary ALSA reader starts

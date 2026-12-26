@@ -695,7 +695,11 @@ put('release-sync',version.checked?'Configuration synchronized · '+new Date(ver
 put('rf',s.interface||'Network only');
 put('up',Math.floor(s.uptime/3600)+'h '+Math.floor(s.uptime%3600/60)+'m');
 const link=s.link;
-put('link-summary',link?'Wi-Fi '+link.wifi+' / 44Net handshake '+link.tunnel+(link.age==null?'':' ('+link.age+'s old at check)')+(link.guard?' / Reboot guard active':''):'Network monitor unavailable');
+put('link-summary',link?'Wi-Fi '+link.wifi+
+ (link.wifi==='Connected'?' / Wi-Fi IPv4 default route '+(link.route||'Unknown'):'')+
+ (link.wg_route?' / 44Net default route '+link.wg_route:'')+
+ ' / 44Net handshake '+link.tunnel+(link.age==null?'':' ('+link.age+'s old at check)')+
+ (link.guard?' / Reboot guard active':''):'Network monitor unavailable');
 el('link-events').replaceChildren(...(link?.events||[]).map(e=>{
  const row=document.createElement('li');row.textContent=e.at+' / '+e.detail;return row;
 }));

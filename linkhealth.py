@@ -20,6 +20,26 @@ def atomic(dest,content,mode=0o600):
         os.fsync(f.fileno())
     tmp.replace(dest)
 
+def default_routes():
+    # Build 29 uses the main table for Wi-Fi and activate44.sh installs a
+    # separate default in table 44077. This lookup sends no network packets.
+    raw=run('ip','-j','-N','-4','route','show','table','all','exact','default')
+    try:
+        rows=json.loads(raw)
+        if not isinstance(rows,list):raise ValueError()
+        routes=set()
+        for row in rows:
+            if not isinstance(row,dict) or row.get('dst') not in ('default','0.0.0.0/0'):
+                raise ValueError()
+            if str(row.get('type','unicast')) not in ('unicast','1'):continue
+            if {'dead','linkdown'}.intersection(row.get('flags',[])):continue
+            table=str(row.get('table',254))
+            routes.add(('254' if table=='main' else table,row.get('dev')))
+    except (TypeError,ValueError):
+        return 'Unknown','Unknown'
+    return ('Present' if ('254','wlan0') in routes else 'Missing',
+            'Present' if ('44077','wg44') in routes else 'Missing')
+
 def tunnel():
     if not Path('/etc/wireguard/wg44.conf').exists():return 'Unconfigured',None
     if not Path('/sys/class/net/wg44').exists():return 'Interface down',None
@@ -46,6 +66,7 @@ class Health:
         self.lost=self.since=None
         self.stage=self.next_try=self.next_check=0
         self.wg=None
+        self.routes=(None,None)
 
     def event(self,message):
         print(message,flush=True)
@@ -54,8 +75,8 @@ class Health:
         try:atomic(self.file,json.dumps(self.history))
         except OSError:print('Could not save network history',flush=True)
 
-    def publish(self,wifi,wg,age=None):
-        data=dict(wifi=wifi,tunnel=wg,age=age,events=self.history[:12],
+    def publish(self,wifi,wg,age=None,route=None,wg_route=None):
+        data=dict(wifi=wifi,route=route,wg_route=wg_route,tunnel=wg,age=age,events=self.history[:12],
                   stamp=time.monotonic(),guard=self.lock.exists())
         try:atomic(self.status,json.dumps(data),0o644)
         except OSError:print('Could not publish network health',flush=True)
@@ -80,10 +101,16 @@ class Health:
         if now<self.next_check:return
         self.next_check=now+30
         wg,age=tunnel()
+        route,wg_route=default_routes()
+        if wg in ('Unconfigured','Interface down'):wg_route=None
+        for label,old,new in zip(('Wi-Fi','44Net'),self.routes,(route,wg_route)):
+            if new and new!=old and (old or new!='Present'):
+                self.event(label+' IPv4 default route / '+new)
+        self.routes=route,wg_route
         if wg!=self.wg:
             if self.wg is not None or wg in ('Stale','Interface down'):self.event('44Net handshake / '+wg)
             self.wg=wg
-        self.publish('Connected',wg,age)
+        self.publish('Connected',wg,age,route,wg_route)
 
     def retry(self):
         # Let NetworkManager finish association and DHCP before requesting another activation.

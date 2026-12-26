@@ -23,6 +23,7 @@
 !/test_rx_meter.py
 !/test_scope.cjs
 !/test_stream.cjs
+!/test_linkhealth.py
 !/bpq-style.css
 !/xara-style.css
 !/coto/

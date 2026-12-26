@@ -167,8 +167,7 @@ class Monitor:
                     selected=[i for i,hop in enumerate((5,3)) if now<deadlines[i] and sample_index%hop==0]
                     if not selected:continue
                     seq+=1
-                    encoded=base64.b64encode(fft.row(recent)).decode() if fft else ''
-                    row=[seq,max(p for _,p in recent),encoded]
+                    row=[seq,max(p for _,p in recent),fft.row(recent) if fft else b'']
                     for i in selected:
                         last[i]=now
                         self.rows[i].append(row)
@@ -200,11 +199,20 @@ class Monitor:
                             try:linked='BPQ linked' in self.path.with_name('interface').read_text()
                             except OSError:linked=False
                         rows=[x for x in self.rows[fast] if x[0]>a]
-                        if b'bins=512' not in query.split(b'&'):
-                            # Older open monitor tabs draw a fixed 256-bin canvas.
-                            rows=[[n,p,base64.b64encode(base64.b64decode(v)[::2]).decode()] for n,p,v in rows]
+                        args=query.split(b'&')
+                        if b'raw=1' in args and b'bins=512' in args:
+                            # One JSON line with byte counts, then consecutive FFT rows.
+                            mime=b'application/octet-stream'
+                            tail=b'\n'+b''.join(v for _,_,v in rows)
+                            rows=[[n,p,len(v)] for n,p,v in rows]
+                        else:
+                            # Older tabs use JSON and sometimes a fixed 256-bin canvas.
+                            mime=b'application/json'
+                            tail=b''
+                            step=1 if b'bins=512' in args else 2
+                            rows=[[n,p,base64.b64encode(v[::step]).decode()] for n,p,v in rows]
                         telemetry=None
-                        if b'status=1' in query.split(b'&'):
+                        if b'status=1' in args:
                             telemetry=self.events.data() if self.events else {}
                             telemetry['tx_peak']=tx_peak(self.path.parent)
                             if self.info['modem']=='direwolf':
@@ -214,7 +222,8 @@ class Monitor:
                                 except (OSError,ValueError,KeyError):pass
                         body=json.dumps(dict(self.info,telemetry=telemetry,frames=[x for x in self.frames if x[0]>b],rows=rows,
                             live=time.monotonic()-last[fast]<1,connected=linked,error=error),separators=(',',':')).encode()
-                        client.sendall(b'HTTP/1.0 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n'%len(body)+body)
+                        body+=tail
+                        client.sendall(b'HTTP/1.0 200 OK\r\nContent-Type: %s\r\nContent-Length: %d\r\n\r\n'%(mime,len(body))+body)
                     except (OSError,IndexError):pass
         except OSError:
             if not self.stop.is_set():raise

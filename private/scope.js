@@ -459,9 +459,8 @@ el('axis').classList.add('frequencyAxis');
 el('axis').setAttribute('aria-label','Audio frequency in hertz');
 frequencyAxis(el('axis'),3000);
 waterfallControls(el('axis'));
-function paint(encoded){
- if(!encoded)return;
- const v=Uint8Array.from(atob(encoded),c=>c.charCodeAt(0));
+function paint(v){
+ if(!v.length)return;
  if(waterfall.width!==v.length){
   waterfall.width=v.length;row=g.createImageData(v.length,1);
  }
@@ -560,23 +559,58 @@ function select(){
  el('signal').textContent=run?'Connecting…':'Stream paused';
  if(run)poll(version);
 }
-function halt(){version++;clearTimeout(timer);request?.abort()}
-// The scope server produces one spectrum row per five 20 ms audio blocks.
+const pollInterval=300, pendingRows=[];
+let rowTimer;
+function discardRows(){
+ clearTimeout(rowTimer);rowTimer=undefined;pendingRows.length=0;
+}
+function halt(){version++;clearTimeout(timer);request?.abort();discardRows()}
+async function readBatch(response){
+ if(!response.headers.get('Content-Type')?.startsWith('application/octet-stream')){
+  // An older monitor process can still be running after a UI update.
+  const m=await response.json();
+  for(const row of m.rows)row[2]=Uint8Array.from(atob(row[2]),c=>c.charCodeAt(0));
+  return m;
+ }
+ const bytes=new Uint8Array(await response.arrayBuffer());
+ let offset=bytes.indexOf(10);
+ if(offset<0)throw Error();
+ const m=JSON.parse(new TextDecoder().decode(bytes.subarray(0,offset++)));
+ for(const row of m.rows){
+  const size=row[2];
+  if(size!==512&&size!==0)throw Error();
+  row[2]=bytes.subarray(offset,offset+size);offset+=size;
+ }
+ if(offset!==bytes.length)throw Error();
+ return m;
+}
+function level(peak){
+ const db=20*Math.log10(Math.max(peak,1)/32768);
+ el('peak').style.width=Math.max(0,100+db*100/72)+'%';clip(peak?db:-120);
+}
+function showRow(){
+ rowTimer=undefined;
+ if(!pendingRows.length||!run||document.hidden)return;
+ const started=performance.now();
+ const [,peak,bins]=pendingRows.shift();
+ level(peak);paint(bins);
+ rowTimer=setTimeout(showRow,Math.max(0,(fastRate?60:100)-(performance.now()-started)));
+}
 async function poll(id){
  if(id!==version||!run||document.hidden)return;
  const started=performance.now();
- const pollInterval=fastRate?60:100;
  let delay=pollInterval;
  request=new AbortController();
  const abort=setTimeout(()=>request.abort(),3200);
  try{
   const includeStatus=started-lastStatusPoll>=800;
-  const r=await fetch('/dw-scope/'+Number(lastPort)+'?after='+session+'-'+seq+'-'+frame+'&bins=512'+(includeStatus?'&status=1':'')+(fastRate?'&rate=fast':''),{cache:'no-store',signal:request.signal});
+  const r=await fetch('/dw-scope/'+Number(lastPort)+'?after='+session+'-'+seq+'-'+frame+'&bins=512&raw=1'+(includeStatus?'&status=1':'')+(fastRate?'&rate=fast':''),{cache:'no-store',signal:request.signal});
   if(!r.ok)throw Error();
-  const m=await r.json();
+  const m=await readBatch(r);
   if(id!==version)return;
   if(mercury!==(m.modem==='mercury')||ardop!==(m.modem==='ardop')){refresh();throw Error()}
   if(m.session!==session){
+   discardRows();
    if(session&&busy){leaveRadio();return}
    if(session){session='';signature='';await populate();return}
    reset();session=m.session;
@@ -584,12 +618,14 @@ async function poll(id){
   el('conn').textContent=m.live?'Live':'Waiting';
   el('signal').textContent=m.error||(m.live&&arqMonitor?'RX · '+(ardop?'ARDOP HF':'Mercury HF')+' · '+m.bandwidth+(ardop?' Hz max':' Hz'):m.live?'RX · '+m.baud+' baud':'Waiting for shared audio');
   if(m.telemetry){lastStatusPoll=started;renderTelemetry(m.telemetry)}
-  let peak=0;
-  for(const [n,p,v] of m.rows){seq=n;peak=Math.max(p,peak);paint(v)}
-  // A poll can arrive between rows. Hold the last level while capture is live.
-  if(m.rows.length||!m.live){
-   const db=20*Math.log10(Math.max(peak,1)/32768);
-   el('peak').style.width=Math.max(0,100+db*100/72)+'%';clip(peak?db:-120);
+  // Advance the cursor on receipt. Limit playback lag after a slow request.
+  if(m.rows.length)seq=m.rows[m.rows.length-1][0];
+  if(!m.live){discardRows();level(0)}
+  else if(m.rows.length){
+   pendingRows.push(...m.rows);
+   const limit=2*pollInterval/(fastRate?60:100);
+   if(pendingRows.length>limit)pendingRows.splice(0,pendingRows.length-limit);
+   if(rowTimer===undefined)showRow();
   }
   el('decodeStatus').textContent=arqMonitor?(m.connected?'LinBPQ linked · Port '+lastPort:'Waiting for LinBPQ'):m.connected?'Received frames · UTC · Latest 40':'Waiting for Dire Wolf KISS';
   for(const [n,t,src,dest,kind,length,text] of m.frames){
@@ -601,7 +637,7 @@ async function poll(id){
   }
  }catch{
   if(id!==version)return;
-  delay=3000;el('conn').textContent='Offline';el('signal').textContent='Check port activation and shared audio. Retrying…';
+  discardRows();delay=3000;el('conn').textContent='Offline';el('signal').textContent='Check port activation and shared audio. Retrying…';
   clearSpectrum();el('decodeStatus').textContent='Receiver unavailable';el('peak').style.width='0';clip(-120);
  }finally{
   clearTimeout(abort);

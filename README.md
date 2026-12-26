@@ -111,6 +111,14 @@ atomically. Keep nginx file caching disabled for both `/rx/` routes. Any local
 tool reading a port's `rx.json` also requests capture. Spectrum requests renew
 a separate 1.8-second timeout. Spectrum-only use skips waveform file updates.
 
+Dire Wolf, Mercury and ARDOP request 300 ms batches. Standard draws one row
+every 100 ms and Fast every 60 ms. Batching can add about 300 ms of latency.
+The browser keeps at most two batches, dropping older rows after a stall.
+With bins=512 and raw=1 the response is a JSON line followed by the rows in
+order, each with the indicated byte count (512 or zero if FFT is unavailable).
+Older clients still receive Base64 JSON. Run node test_scope.cjs with Node
+20+ to check timing and synthetic traffic offline.
+
 Run `python3 -B test_rx_meter.py -v` on Linux with Python 3.11+ for offline
 observer tests. They use temporary files, synthetic PCM, a fake FFT and private
 Unix sockets. No audio device or deployed services are needed. For a controlled

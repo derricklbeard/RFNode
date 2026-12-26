@@ -21,6 +21,7 @@
 !/test_guard.py
 !/test_continuity.py
 !/test_rx_meter.py
+!/test_scope.cjs
 !/bpq-style.css
 !/xara-style.css
 !/coto/

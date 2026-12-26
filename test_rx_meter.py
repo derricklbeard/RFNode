@@ -1,4 +1,5 @@
 """Offline Linux RX tests. Synthetic PCM only, no ALSA devices or RF."""
+import base64
 import json
 import os
 from pathlib import Path
@@ -66,15 +67,49 @@ class Demand(unittest.TestCase):
     def view(self):
         return json.loads(rx.OUT.read_bytes())
 
-    def scope(self,fast=False):
+    def scope(self,fast=False,query=b'bins=512'):
         with socket.socket(socket.AF_UNIX) as s:
             s.settimeout(3)
             s.connect(str(self.root/'scope.sock'))
             header=b'X-Coto-Scope-Fast: 1\r\n' if fast else b''
-            s.sendall(b'GET /?bins=512 HTTP/1.0\r\n'+header+b'\r\n')
+            s.sendall(b'GET /?'+query+b' HTTP/1.0\r\n'+header+b'\r\n')
             response=s.makefile('rb')
-            with response:body=response.read().split(b'\r\n\r\n',1)[1]
+            with response:headers,body=response.read().split(b'\r\n\r\n',1)
+            self.assertIn(b'Content-Length: %d'%len(body),headers)
+            if b'raw=1' in query:
+                self.assertIn(b'application/octet-stream',headers)
+                meta,data=body.split(b'\n',1)
+                return json.loads(meta),data
             return json.loads(body)
+
+    def test_binary_batches_and_legacy_tabs(self):
+        bins=bytes(range(256))*2
+        self.spectrum.return_value.row.return_value=bins
+        self.start('direwolf')
+        query=b'bins=512&raw=1&status=1'
+        self.assertEqual(self.scope(False,query)[1],b'')
+        self.scope(True,query)
+        for fast in (False,True):
+            self.wait(lambda:len(self.scope(fast,query)[0]['rows'])>=3)
+            meta,data=self.scope(fast,query)
+            self.assertIn('tx_peak',meta['telemetry'])
+            self.assertEqual(data,bins*len(meta['rows']))
+            for n,peak,size in meta['rows']:
+                self.assertEqual((peak,size),(16384,512))
+            cursor=('&after=%s-%d-0'%(meta['session'],meta['rows'][-2][0])).encode()
+            self.assertEqual(self.scope(fast,query+cursor)[0]['rows'][0],meta['rows'][-1])
+            for args,expected in [(b'bins=512',bins),(b'',bins[::2])]:
+                self.assertEqual(base64.b64decode(self.scope(fast,args)['rows'][0][2]),expected)
+
+    def test_binary_without_fft_still_reports_peak(self):
+        self.spectrum.side_effect=OSError
+        self.start('mercury')
+        query=b'bins=512&raw=1'
+        self.wait(lambda:self.scope(False,query)[0]['rows'])
+        meta,data=self.scope(False,query)
+        self.assertTrue(meta['error'])
+        self.assertEqual(data,b'')
+        self.assertEqual(meta['rows'][0][1:],[16384,0])
 
     def test_idle_ignores_other_files(self):
         self.start('direwolf')

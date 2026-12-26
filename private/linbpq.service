@@ -1,13 +1,15 @@
 [Unit]
 Description=COTO LinBPQ node, BBS and Chat
 Requires=coto-guard.service
-After=coto-guard.service
+Wants=coto-profiles.service
+After=coto-guard.service coto-profiles.service
 [Service]
 User=coto-bpq
 Group=coto-bpq
 StateDirectory=linbpq
 StateDirectoryMode=0750
 WorkingDirectory=/var/lib/linbpq
+ExecStartPre=/usr/bin/test -r /run/coto-profiles/services
 ExecStart=/opt/k6spx-coto/bench1/linbpq
 Restart=always
 RestartSec=8

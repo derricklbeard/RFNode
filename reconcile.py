@@ -35,12 +35,21 @@ for page in ('starting','setup','url','joining','offline','bench','ready','faile
 for char in '0123456789.':
  assert len(outer['glyph'+str(ord(char))])==15*26*2,char
 assert hashlib.sha256(outer['pilinbpq64']).hexdigest().encode() in outer['build.py']
+# The port switches require the COTO host hooks and matching application numbers.
+for hook in (b'/run/coto-profiles/services',b'CotoReadServices',b'CotoPermits',b'CotoInput'):
+ assert hook+b'\0' in outer['pilinbpq64'],hook
+assert b'APPLICATION 1,BBS,' in inner['bpq32.cfg'] and b'APPLICATION 2,CHAT,' in inner['bpq32.cfg']
+assert b'Type=notify' in inner['coto-profiles.service']
+assert b'After=coto-guard.service coto-profiles.service' in inner['linbpq.service']
+assert b'ExecStartPre=/usr/bin/test -r /run/coto-profiles/services' in inner['linbpq.service']
 for name in ('mercury','ardopcf','xara-arm64.tgz'):
  assert hashlib.sha256(inner[name]).hexdigest().encode()+b'  '+name.encode() in inner['setup.sh'],name
 for name in ('setup.sh','guard-install.sh','guard.nft','coto-guard.service','nginx.conf','safari-nginx.conf',
+             'radios.py','coto-profiles.service','linbpq.service',
              'recovery.py','meter.py','radio_tests.py','packet_monitor.py','rx_meter.py','scope.js','coto-stream.js'):
  assert inner[name]==P('work/private',name).read_bytes(),name
 assert outer['BUILD'].strip()==build.encode()
+assert b"['Node','BBS','Chat']" in inner['ports.html'] and b'mask&(1<<i)' in inner['ports.html']
 assert outer['bpq32.cfg']==inner['bpq32.cfg']
 assert not re.search(rb'(?im)^\s*USER\s*=',inner['bpq32.cfg'])
 assert json.loads(inner['profiles.json'])['active']=='Network only'

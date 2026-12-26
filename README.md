@@ -112,6 +112,12 @@ files change. Those restarts can interrupt terminals even when a modem stays
 running. Changing radio hardware on a port with the same rendered configuration
 can replace just that worker. Drive-only Xara adjustments retain their live path.
 
+LinBPQ waits for the profile API to publish the service settings before starting.
+The COTO host reads one ASCII digit per ingress port from
+`/run/coto-profiles/services` (Node 1, BBS 2, Chat 4, default 7).
+Changes apply to new service requests without restarting LinBPQ. A missing
+policy denies external service requests. Local host applications retain access.
+
 Fresh installs start with every beacon off. Setup keeps an existing UIUtil.cfg.
 When station settings are applied, disabled, receive-only, unconfigured, ARQ
 and retired ports get an empty message and a zero interval. Profile overrides

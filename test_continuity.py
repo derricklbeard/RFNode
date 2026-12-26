@@ -267,6 +267,40 @@ class Station(unittest.TestCase):
         self.assertFalse(self.pauses or self.restarts)
         self.apply.assert_not_called()
 
+    def test_service_policy_all_ports_and_masks(self):
+        self.state.pop('services',None)
+        radios.publish_services(self.state)
+        self.assertEqual(radios.POLICY.read_bytes(),b'7'*32)
+        self.st['extra_ports'].extend(dict(kind='hf',name=str(n),format='exact') for n in range(9,33))
+        for offset in range(8):
+            masks={str(n): (n+offset)%8 for n in range(1,33)}
+            self.assertEqual(self.request('services',services=masks),200)
+            self.assertEqual(radios.POLICY.read_bytes(),bytes(48+x for x in masks.values()))
+        self.assertFalse(self.pauses or self.restarts)
+
+    def test_service_policy_rejects_invalid_and_rolls_back(self):
+        self.state['services']={'2':0,'6':2}
+        radios.publish_services(self.state)
+        before=radios.POLICY.read_bytes()
+        for bad in ({'2':True},{'2':8},{'2':-1},{'02':0},{'9':1}):
+            with self.assertRaises(ValueError):radios.publish_services(dict(self.state,services=bad))
+        masks=radios.service_masks(self.state)
+        masks['2']=7
+        with patch.object(Path,'replace',side_effect=OSError('policy unavailable')):
+            self.assertEqual(self.request('services',services=masks),503)
+        self.assertEqual(self.saved[-1]['services'],self.state['services'])
+        self.assertEqual(radios.POLICY.read_bytes(),before)
+
+    @unittest.skipUnless(sys.platform=='linux','Linux systemd notification socket')
+    def test_profile_readiness(self):
+        import socket
+        with socket.socket(socket.AF_UNIX,socket.SOCK_DGRAM) as receiver:
+            receiver.bind(b'')
+            receiver.settimeout(2)
+            address='@'+receiver.getsockname()[1:].decode()
+            with patch.dict(os.environ,NOTIFY_SOCKET=address):radios.profiles_ready()
+            self.assertEqual(receiver.recv(64),b'READY=1')
+
     def test_save_failure_restores_files(self):
         before=telnet_users.CONFIG.read_bytes()
         with patch.object(radios,'save',side_effect=OSError('simulated write failure')):

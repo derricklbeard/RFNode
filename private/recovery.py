@@ -133,8 +133,7 @@ def validate_profiles(state):
         require(name in profiles and profiles[name]['mode']!='off'
                 and str(station.rf_port(profiles[name]))==port,'Invalid assigned port')
     station.migrate(state)
-    masks=radios.validated_masks(state)
-    require(state.get('services',{}).keys()<=masks.keys(),'Invalid service port')
+    radios.validated_masks(state)
     state.update(enabled=[],active='Network only')
     state.pop('pins',None)
 

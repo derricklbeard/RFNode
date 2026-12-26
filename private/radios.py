@@ -255,7 +255,10 @@ POLICY=Path('/run/coto-profiles/services')
 
 def service_masks(state):
     settings=state.get('services',{})
-    return {str(n):settings.get(str(n),7) for n in range(1,7+len(state['station']['extra_ports']))}
+    keys=[str(n) for n in range(1,7+len(state['station']['extra_ports']))]
+    if not isinstance(settings,dict) or not settings.keys()<=set(keys):
+        raise ValueError('Invalid service port.')
+    return {k:settings.get(k,7) for k in keys}
 
 def validated_masks(state):
     masks=service_masks(state)
@@ -270,6 +273,14 @@ def publish_services(state):
     tmp.write_bytes(payload)
     tmp.chmod(0o644)
     tmp.replace(POLICY)
+
+def profiles_ready():
+    # Release LinBPQ startup only after the policy and the API socket are ready.
+    address=os.environ.get('NOTIFY_SOCKET')
+    if address:
+        if address.startswith('@'):address='\0'+address[1:]
+        with socket.socket(socket.AF_UNIX,socket.SOCK_DGRAM) as notify:
+            notify.sendto(b'READY=1',address)
 
 def update_services(state,masks):
     previous=service_masks(state)
@@ -995,4 +1006,5 @@ if __name__=='__main__':
         path.unlink(missing_ok=True)
         with ProfileServer(str(path),Handler) as server:
             os.chmod(path,0o660)
+            profiles_ready()
             server.serve_forever(poll_interval=.25)

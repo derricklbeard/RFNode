@@ -1,6 +1,7 @@
 [Unit]
 Description=COTO radio profiles
 [Service]
+Type=notify
 User=coto-profile
 Group=www-data
 StateDirectory=coto-profiles

@@ -45,6 +45,7 @@ assert b'ExecStartPre=/usr/bin/test -r /run/coto-profiles/services' in inner['li
 for name in ('mercury','ardopcf','xara-arm64.tgz'):
  assert hashlib.sha256(inner[name]).hexdigest().encode()+b'  '+name.encode() in inner['setup.sh'],name
 for name in ('setup.sh','guard-install.sh','guard.nft','coto-guard.service','nginx.conf','safari-nginx.conf',
+             'community.py','network.py','telnet_users.py','coto-network.service',
              'radios.py','coto-profiles.service','linbpq.service','safari.py','device.py','login.py',
              'recovery.py','meter.py','radio_tests.py','packet_monitor.py','rx_meter.py','scope.js','coto-stream.js'):
  assert inner[name]==P('work/private',name).read_bytes(),name
@@ -52,6 +53,8 @@ assert outer['BUILD'].strip()==build.encode()
 assert b"['Node','BBS','Chat']" in inner['ports.html'] and b'mask&(1<<i)' in inner['ports.html']
 assert outer['bpq32.cfg']==inner['bpq32.cfg']
 assert not re.search(rb'(?im)^\s*USER\s*=',inner['bpq32.cfg'])
+assert all(field in inner['bpq32.cfg'].splitlines() for field in
+           (b' TCPPORT=8010',b' MAXSESSIONS=5',b' SECURETELNET=1',b' UDP 11093'))
 assert json.loads(inner['profiles.json'])['active']=='Network only'
 dash=inner['dashboard.html']
 assert b'cpu_percent' in inner['status.py'] and b'cpu_percent' in dash

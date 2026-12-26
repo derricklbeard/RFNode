@@ -600,6 +600,32 @@ class ProfilePolling(unittest.TestCase):
         self.assertEqual([c.args[0] for c in control.call_args_list],[-12,-10])
         process.return_value.terminate.assert_called_once()
 
+class Accounts(unittest.TestCase):
+    def test_ordinary_telnet_accounts(self):
+        config=Path(self.enterContext(tempfile.TemporaryDirectory()))/'bpq32.cfg'
+        original=(SRC/'bpq32.cfg').read_bytes()
+        config.write_bytes(original)
+        self.enterContext(patch.object(telnet_users,'CONFIG',config))
+        self.enterContext(patch.object(telnet_users,'replace_config',side_effect=config.write_bytes))
+        restart=self.enterContext(patch.object(telnet_users,'restart'))
+        def request(action,password='Fixture1'):
+            telnet_users.update(dict(call='w1abc',action=action,password=password))
+        request('add')
+        approved=config.read_bytes()
+        self.assertIn(b'USER=W1ABC,Fixture1,W1ABC',approved)
+        self.assertIn(b'SECURETELNET=1',approved)
+        self.assertEqual(list(telnet_users.read_accounts(approved)[1]),['W1ABC'])
+        with self.assertRaises(ValueError):request('add')
+        with self.assertRaises(ValueError):request('reset','invalid,password')
+        restart.side_effect=[OSError('restart'),None]
+        with self.assertRaises(ValueError):request('reset','Fixture2')
+        self.assertEqual(config.read_bytes(),approved)
+        restart.side_effect=None
+        request('reset','Fixture2')
+        self.assertNotIn(b'Fixture1',config.read_bytes())
+        request('remove')
+        self.assertEqual(config.read_bytes(),original)
+
 class Relay(unittest.IsolatedAsyncioTestCase):
     async def test_live_reconfiguration(self):
         root=Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -612,6 +638,7 @@ class Relay(unittest.IsolatedAsyncioTestCase):
         listen,connect,sleep=asyncio.start_server,asyncio.open_connection,asyncio.sleep
         ready,advance=asyncio.Event(),asyncio.Event()
         servers={}
+        handlers={}
         unavailable=set()
         connections=[]
         async def echo(reader,writer):
@@ -625,12 +652,14 @@ class Relay(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(host,network.IP)
             if port in unavailable:raise OSError('simulated bind failure')
             srv=await listen(handler,'127.0.0.1',0,**kw)
+            handlers[port]=handler
             servers[port]=srv
             return srv
         async def open_local(server):
             return await connect('127.0.0.1',server.sockets[0].getsockname()[1])
         async def backend(host,port,**kw):
             self.assertEqual((host,port),('127.0.0.1',8010))
+            self.assertEqual(kw['local_addr'],('127.0.0.5',0))
             connections.append(port)
             return await open_local(bpq)
         async def wait(delay):
@@ -643,10 +672,10 @@ class Relay(unittest.IsolatedAsyncioTestCase):
             ready.clear()
             advance.set()
             await asyncio.wait_for(ready.wait(),3)
-        async def page():
+        async def page(request=b'GET /'):
             r,w=await open_local(servers[18080])
             try:
-                w.write(b'GET / HTTP/1.0\r\n\r\n')
+                w.write(request+b' HTTP/1.0\r\n\r\n')
                 return await asyncio.wait_for(r.read(),3)
             finally:
                 w.close()
@@ -664,14 +693,38 @@ class Relay(unittest.IsolatedAsyncioTestCase):
             if kwargs['local_addr'][1] in unavailable:raise OSError('simulated UDP failure')
             sock=Mock()
             transports.append(sock)
-            return sock,factory()
+            sock.protocol=factory()
+            return sock,sock.protocol
+        async def resolve(*args,**kwargs):
+            return [(None,None,None,None,('192.0.2.1',81)),(None,None,None,None,('8.8.4.4',81))]
+        self.enterContext(patch.object(asyncio.get_running_loop(),'getaddrinfo',resolve))
         self.enterContext(patch.object(asyncio.get_running_loop(),'create_datagram_endpoint',datagram))
         async with await listen(echo,'127.0.0.1',0) as bpq:
             relay=asyncio.create_task(community.run(*community.snapshot()))
             try:
                 await asyncio.wait_for(ready.wait(),3)
                 original=servers.copy()
-                reader,writer=await open_local(servers[18010])
+                for path in (b'/radio-api',b'/telnet-api',b'/Node/Ports.html',b'/enroll/',b'/status.json'):
+                    self.assertIn(b'404 Not Found',await page(b'GET '+path))
+                self.assertIn(b'404 Not Found',await page(b'POST /'))
+                header,body=(await page(b'HEAD /')).split(b'\r\n\r\n')
+                self.assertIn(b'200 OK',header)
+                self.assertFalse(body)
+                self.assertEqual(connections,[])
+                # Hold all 11 public slots while a Telnet connection opens.
+                public=handlers[18080]
+                held=[asyncio.create_task(public(asyncio.StreamReader(),Mock())) for _ in range(11)]
+                try:
+                    await sleep(0)
+                    self.assertTrue(all(not task.done() for task in held))
+                    extra=Mock()
+                    await asyncio.wait_for(public(asyncio.StreamReader(),extra),1)
+                    extra.close.assert_called_once()
+                    reader,writer=await open_local(servers[18010])
+                    await ping()
+                finally:
+                    for task in held:task.cancel()
+                    await asyncio.gather(*held,return_exceptions=True)
                 try:
                     await ping()
                     state['station']['map_precision']=4
@@ -705,11 +758,56 @@ class Relay(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(len(transports),2)
                     self.assertIn(b'200 OK',await page())
                     await ping()
+                    external,local=transports
+                    incoming=external.protocol.datagram_received
+                    outgoing=local.protocol.datagram_received
+                    peer=('8.8.8.8',10093)
+                    host=('127.0.0.1',11093)
+                    for addr in [('8.8.8.8',10094),('8.8.4.4',10093)]:
+                        incoming(b'packet',addr)
+                    incoming(b'',peer)
+                    incoming(b'x'*1501,peer)
+                    outgoing(b'packet',('127.0.0.1',11094))
+                    local.sendto.assert_not_called()
+                    external.sendto.assert_not_called()
+                    state['network']['report']=True
+                    unavailable.add(81)
+                    await change()
+                    self.assertIn('map sockets',json.loads(network.REPORT.read_bytes())['error'])
+                    external.close.assert_not_called()
+                    local.close.assert_not_called()
+                    incoming(b'in',peer)
+                    outgoing(b'out',host)
+                    local.sendto.assert_called_once_with(b'in',host)
+                    external.sendto.assert_called_once_with(b'out',peer)
+                    unavailable.clear()
+                    await change()
+                    sender,report=transports[-2:]
+                    state['network']['peers'][0]['enabled']=False
+                    await change()
+                    incoming(b'old',peer)
+                    outgoing(b'old',host)
+                    self.assertEqual((local.sendto.call_count,external.sendto.call_count),(1,1))
+                    report.protocol.datagram_received(b'map',host)
+                    sender.sendto.assert_called_once_with(b'map',('8.8.4.4',81))
+                    state['network']['report']=False
+                    await change()
+                    report.protocol.datagram_received(b'old',host)
+                    self.assertEqual(sender.sendto.call_count,1)
+                    await ping()
                     state['network']['telnet']=False
                     await change()
                     self.assertFalse(original[18010].is_serving())
                     self.assertEqual(await asyncio.wait_for(reader.read(),3),b'')
                     self.assertIn(b'200 OK',await page())
+                    community.STATUS.write_bytes(json.dumps(dict(node=True,stamp=community.now())).encode())
+                    state['network']['telnet']=True
+                    unavailable.add(18010)
+                    await change()
+                    self.assertIn(b'Public Telnet unavailable.',await page())
+                    unavailable.clear()
+                    await change()
+                    self.assertIn(b'Telnet for approved users',await page())
                 finally:
                     writer.close()
                     await writer.wait_closed()

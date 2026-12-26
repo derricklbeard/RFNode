@@ -158,7 +158,11 @@ each running process reads the new file on its next pass.
 
 The relay refreshes station identity without closing listeners. Disabling public
 status leaves Telnet connections open. Disabling Telnet closes its own sessions.
-The existing publication controls and peer allowlist still apply.
+The relay reserves five connections for LinBPQ Telnet and eleven for public
+status requests. The public page advertises Telnet only while its listener
+is open and LinBPQ reports online. Map reporting and AXUDP use separate
+sockets so a failed map binding leaves packet links running. AXUDP matches
+the configured IPv4 address and UDP port together for each active neighbor.
 
 Run `python3 -B test_continuity.py -v` with Python 3.11+ for temporary station
 fixtures, simulated modem and LinBPQ operations, and a loopback TCP relay test.

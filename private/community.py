@@ -1,11 +1,13 @@
 """Unprivileged, protocol-specific relays. LinBPQ remains loopback-only."""
-import asyncio as aio,contextlib,html,ipaddress,json,socket,time
+import asyncio as aio,ipaddress,json,socket,time
 from pathlib import Path
 import network as n
 import station
 from status_colors import PALETTES
 STATUS=Path('/run/coto-status/status.json')
 LOCAL='127.0.0.1'
+# Keep the original 16-client budget. Port 2 has MAXSESSIONS=5.
+LIMITS={'telnet':5,'public':11}
 def snapshot():
     state=json.loads(n.STATE.read_bytes())
     st=station.identity(state['station'])
@@ -41,7 +43,7 @@ async def run(st,net):
     stats=dict(telnet=False,public=False,report=False,udp=False,last_report=0,heard={},error='')
     sessions={}
     servers={}
-    sockets=[]
+    sockets={'report':[],'udp':[]}
     def status():
         stats['stamp']=now()
         p=n.REPORT.with_suffix('.tmp')
@@ -51,16 +53,16 @@ async def run(st,net):
         task=aio.current_task()
         backend=None
         try:
-            if not net[service] or len(sessions)>=16:return
+            if not net[service] or sum(s==service for s in sessions.values())>=LIMITS[service]:return
             sessions[task]=service
             if service=='public':
                 line=await aio.wait_for(reader.readline(),4)
                 parts=line.split()
                 ok=len(parts)>=2 and parts[0] in (b'GET',b'HEAD') and parts[1] in PUBLIC_PATHS
-                body=public_page(st,net,PUBLIC_PATHS[parts[1]]) if ok else b'Not found'
+                body=public_page(st,stats,PUBLIC_PATHS[parts[1]]) if ok else b'Not found'
                 reply=b'200 OK' if ok else b'404 Not Found'
                 writer.write(b'HTTP/1.1 '+reply+b"\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'\r\nConnection: close\r\nContent-Length: "+str(len(body)).encode()+b'\r\n\r\n')
-                if not line.startswith(b'HEAD '):writer.write(body)
+                if parts[:1]!=[b'HEAD']:writer.write(body)
                 await writer.drain()
                 return
             upstream,backend=await aio.wait_for(aio.open_connection(LOCAL,8010,local_addr=('127.0.0.5',0)),4)
@@ -80,10 +82,15 @@ async def run(st,net):
             sessions.pop(task,None)
             if backend:backend.close()
             writer.close()
-    async def udp(addr,callback):
-        sock,_=await loop.create_datagram_endpoint(lambda:UDP(callback),local_addr=addr,family=socket.AF_INET)
-        sockets.append(sock)
+    async def udp(group,addr,callback):
+        sock,protocol=await loop.create_datagram_endpoint(lambda:UDP(callback),local_addr=addr,family=socket.AF_INET)
+        sockets[group].append((sock,protocol))
         return sock
+    def close_udp(group):
+        for sock,protocol in sockets[group]:
+            protocol.handler=lambda *_:None
+            sock.close()
+        sockets[group].clear()
     async def listeners(errors):
         # Withdraw disabled services before accepting any new connections.
         for name in list(servers):
@@ -101,29 +108,30 @@ async def run(st,net):
                 except OSError:
                     errors.append('Cannot open '+name+' listener')
 
-    async def start_udp(peers):
-        if net['report']:
-            def report(msg,addr):
-                if dest and addr[0]==LOCAL:
-                    sender.sendto(msg,(dest,81))
-                    stats['last_report']=now()
-            await udp(('127.0.0.2',81),report)
-            sender=await udp((n.IP,0),lambda *_:None)
-        if peers:
-            remote={}
-            def incoming(msg,addr):
-                if addr in remote:
-                    sock,peer=remote[addr]
-                    sock.sendto(msg,(LOCAL,11093))
-                    stats['heard'][peer['node']]=now()
-            external=await udp((n.IP,10093),incoming)
-            for i,p in enumerate(peers):
-                endpoint=(p['ip'],p['port'])
-                def outgoing(msg,addr,to=endpoint):
-                    if addr==(LOCAL,11093):external.sendto(msg,to)
-                remote[endpoint]=await udp((LOCAL,12000+i),outgoing),p
-            stats['udp']=True
+    async def start_report():
+        def report(msg,addr):
+            if dest and addr[0]==LOCAL:
+                sender.sendto(msg,(dest,81))
+                stats['last_report']=now()
+        sender=await udp('report',(n.IP,0),lambda *_:None)
+        await udp('report',('127.0.0.2',81),report)
 
+    async def start_peers(peers):
+        remote={}
+        def incoming(msg,addr):
+            if addr in remote:
+                sock,peer=remote[addr]
+                sock.sendto(msg,(LOCAL,11093))
+                stats['heard'][peer['node']]=now()
+        external=await udp('udp',(n.IP,10093),incoming)
+        for i,p in enumerate(peers):
+            endpoint=(p['ip'],p['port'])
+            def outgoing(msg,addr,to=endpoint):
+                if addr==(LOCAL,11093):external.sendto(msg,to)
+            remote[endpoint]=await udp('udp',(LOCAL,12000+i),outgoing),p
+
+    dest=None
+    next_resolve=0
     udp_config=None
     try:
         while True:
@@ -131,24 +139,31 @@ async def run(st,net):
             await listeners(errors)
             peers=n.active(net)
             # Peer order determines the loopback AXUDP port for each relay.
-            config=(net['report'],[(p['node'],p['ip'],p['port']) for p in peers])
+            config=[(p['node'],p['ip'],p['port']) for p in peers]
             if config!=udp_config:
-                for sock in sockets:sock.close()
-                if sockets:await aio.sleep(0)
-                sockets.clear()
-                stats.update(report=False,udp=False,last_report=0,heard={})
-                dest=None
-                next_resolve=0
+                if sockets['udp']:
+                    close_udp('udp')
+                    await aio.sleep(0)
+                stats.update(udp=False,heard={})
                 try:
-                    await start_udp(peers)
+                    if peers:await start_peers(peers)
+                    stats['udp']=bool(peers)
                     udp_config=config
                 except OSError:
-                    # Discard partial bindings and retry without dropping TCP sessions.
-                    for sock in sockets:sock.close()
-                    sockets.clear()
+                    close_udp('udp')
                     udp_config=None
-                    errors.append('Cannot open map or AXUDP sockets')
-            if udp_config and net['report'] and loop.time()>=next_resolve:
+                    errors.append('Cannot open AXUDP sockets')
+            if not net['report'] and sockets['report']:
+                close_udp('report')
+                stats.update(report=False,last_report=0)
+                dest=None
+                next_resolve=0
+            if net['report'] and not sockets['report']:
+                try:await start_report()
+                except OSError:
+                    close_udp('report')
+                    errors.append('Cannot open map sockets')
+            if sockets['report'] and loop.time()>=next_resolve:
                 try:
                     records=await aio.wait_for(loop.getaddrinfo('update.g8bpq.net',81,family=socket.AF_INET,type=socket.SOCK_DGRAM),3)
                     dest=next(r[4][0] for r in records if ipaddress.ip_address(r[4][0]).is_global)
@@ -156,7 +171,7 @@ async def run(st,net):
                     dest=None
                 stats['report']=bool(dest)
                 next_resolve=loop.time()+(900 if dest else 30)
-            if udp_config and net['report'] and not dest:errors.append('Map server DNS unavailable')
+            if sockets['report'] and not dest:errors.append('Map server DNS unavailable')
             stats['error']='. '.join(errors)
             status()
             await aio.sleep(2)
@@ -164,7 +179,7 @@ async def run(st,net):
             st,net=snapshot()
     finally:
         for srv in servers.values():srv.close()
-        for sock in sockets:sock.close()
+        for group in sockets:close_udp(group)
         for task in list(sessions):task.cancel()
         await aio.gather(*sessions,return_exceptions=True)
         await aio.sleep(.1)

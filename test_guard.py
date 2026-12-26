@@ -196,7 +196,7 @@ def main(node,peer,pid):
     for port in (10093,51820):
         probe(REMOTE,port,True,UDP)
         for pair in (LAN,PHONE,CELL):probe(pair,port,False,UDP)
-    for port in (81,11093,12000,12007):probe(REMOTE,port,False,UDP)
+    for port in (81,11093,*range(12000,12008)):probe(REMOTE,port,False,UDP)
     for port in (22,8008,8300,8514,8601,8707):probe(REMOTE,port,False)
     for port in (80,8008,8010,8300,8514,8601,8707):probe(LAN,port,False)
     for port in (80,8008,8010,8443,18010,18080):probe(PHONE,port,False)

@@ -349,7 +349,7 @@ function stopTone(t){
 async function command(t,action){
  const start=action==='test',end=action==='tune_stop',id=++t.generation;
  try{
-  const res=await post(start?{action,name:t.name,test:'tune',drive_db:t.drive,token:t.token}:{action},end);
+  const res=await post(start?{action,name:t.name,test:'tune',drive_db:t.drive,token:t.token}:{action,token:t.token},end);
   if(t!==tone||id!==t.generation)return;
   if(start){t.starting=false;t.token=res.test_token}
   if(!res.active){

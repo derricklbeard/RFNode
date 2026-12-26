@@ -718,6 +718,9 @@ class ProfileServer(socketserver.UnixStreamServer):
 class Handler(BaseHTTPRequestHandler):
     pending=None
     tune_error=''
+    tune_start_token=None
+    tune_result=None
+    next_contact=0
 
     @classmethod
     def finish_tune(cls):
@@ -745,6 +748,8 @@ class Handler(BaseHTTPRequestHandler):
                 cls.tune_error='Drive not saved. Refresh radio profiles.'
         if cls.tune_error:
             result['error']=result['error'] or cls.tune_error
+        # The service loop can finish and save before the next browser poll.
+        cls.tune_result=(cls.test_token,result)
         return result
 
     test_token = secrets.token_hex(16)
@@ -795,12 +800,22 @@ class Handler(BaseHTTPRequestHandler):
             n=int(self.headers.get('Content-Length','0'))
             if not 0<n<=32768: raise ValueError('Invalid request size.')
             data=json.loads(self.rfile.read(n))
-            if data['action']=='tune_stop':
+            if data['action'] in ('tune_stop','tune_status'):
+                token=data.get('token')
+                stopping=data['action']=='tune_stop'
+                # A stop can race the start reply, before the UI has the new token.
+                if token!=Handler.test_token and not (stopping and token in (None,Handler.tune_start_token)):
+                    return self.reply(200,dict(active=False,remaining=0,error='Tune selection expired. Check PTT.'))
                 if Handler.pending:
                     use_test_port(Handler.pending['rf_port'])
-                    radio_tests.request_test({},'stop')
-                return self.reply(200,Handler.finish_tune())
-            if data['action']=='tune_status':
+                    if stopping:
+                        radio_tests.request_test({},'stop')
+                    elif time.monotonic()>=Handler.next_contact:
+                        radio_tests.request_test({},'contact')
+                        Handler.tune_start_token=None
+                        Handler.next_contact=time.monotonic()+1
+                elif Handler.tune_result and Handler.tune_result[0]==token:
+                    return self.reply(200,Handler.tune_result[1])
                 return self.reply(200,Handler.finish_tune())
             if data['action']=='tune_level':
                 if (Handler.pending is None or data.get('token')!=Handler.test_token or
@@ -833,8 +848,14 @@ class Handler(BaseHTTPRequestHandler):
                 radio_tests.request_test(clean(previous), data['test'])
                 if data['test']=='tune':
                     Handler.tune_error=''
+                    Handler.tune_start_token=data['token']
+                    Handler.next_contact=0
                     Handler.pending=previous
-                    return self.reply(200,dict(Handler.finish_tune(),test_token=Handler.test_token))
+                    try:
+                        return self.reply(200,dict(Handler.finish_tune(),test_token=Handler.test_token))
+                    except OSError:
+                        radio_tests.request_test({},'stop')
+                        raise
                 return self.do_GET()
             if data['action']=='delete':
                 if previous is None or previous['mode']=='off':

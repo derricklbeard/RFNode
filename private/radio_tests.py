@@ -81,6 +81,9 @@ started=threading.Event()
 runner=None
 target_db=None
 played_db=None
+# Browser status polls renew this deadline. They cannot extend the PTT limit.
+CONTACT_TIMEOUT=5
+contact_until=0
 # Ten milliseconds per block, exactly 15 cycles. Change gain at a zero
 # crossing, keeping phase and sample rate fixed for the entire key-down.
 BLOCKS={db:cycle_at(db)*15 for db in range(-30,1)}
@@ -100,7 +103,7 @@ def stream_tone(player,deadline,blocks):
     os.set_blocking(fd,False)
     fcntl.fcntl(fd,fcntl.F_SETPIPE_SZ,4096)
     while not cancel.is_set():
-        left=deadline-time.monotonic()
+        left=min(deadline,contact_until)-time.monotonic()
         if left<=0:return
         if player.poll() is not None:raise OSError('Tune audio exited early')
         db=target_db
@@ -139,10 +142,11 @@ def stop_tune():
         if runner.is_alive():raise ValueError('Check radio PTT immediately.')
 
 def start_tune(profile):
-    global runner,target_db,played_db
+    global runner,target_db,played_db,contact_until
     if runner and runner.is_alive():raise ValueError('Tune already active.')
     target_db=station.drive_db(profile['drive_db'])
     played_db=None
+    contact_until=time.monotonic()+CONTACT_TIMEOUT
     cancel.clear()
     started.clear()
     def run():
@@ -157,9 +161,12 @@ def start_tune(profile):
             started.set()
     runner=threading.Thread(target=run,name='tune')
     runner.start()
-    if not started.wait(1.5) or not tune_status()['active']:
+    try:
+        if not started.wait(1.5) or not tune_status()['active']:
+            raise ValueError('Tune did not start. Check radio and refresh.')
+    except Exception:
         stop_tune()
-        raise ValueError('Tune did not start. Check radio and refresh.')
+        raise
 
 def pulse(profile, audio,interactive=False):
     player=None
@@ -176,7 +183,7 @@ def pulse(profile, audio,interactive=False):
         fcntl.ioctl(fd, termios.TIOCMBIC, both)
         fcntl.ioctl(fd, termios.TIOCMGET, status)
         if status[0] & both[0]:raise OSError('PTT not idle')
-        if interactive and cancel.is_set():return
+        if interactive and (cancel.is_set() or time.monotonic()>=contact_until):return
         deadline=time.monotonic()+24.85  # allow 150 ms for release before 25 s
         fcntl.ioctl(fd, termios.TIOCMBIS, mask)
         fcntl.ioctl(fd, termios.TIOCMGET, status)
@@ -243,7 +250,7 @@ def packet_spectrum(audio):
     return base64.b64encode(peaks).decode()
 
 def request_test(profile, action):
-    if action not in ('stop','level'):validate(profile, action)
+    if action not in ('stop','level','contact'):validate(profile, action)
     payload = json.dumps([profile, action, time.monotonic()]).encode()
     with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as client:
         client.settimeout(12)
@@ -274,10 +281,18 @@ def wait_for_test(listener, profile, running, st):
         client.settimeout(1)
         try:
             expected, action, requested = json.loads(client.recv(4096))
+            if action=='contact':
+                global contact_until
+                now=time.monotonic()
+                if (running and runner and runner.is_alive() and not cancel.is_set()
+                    and now<contact_until and 0<=now-requested<=1):
+                    contact_until=requested+CONTACT_TIMEOUT
+                client.sendall(b'ok')
+                return
             if action=='level':
                 global target_db
                 if (not running or not runner or not runner.is_alive() or cancel.is_set() or
-                    abs(time.monotonic()-requested)>.75 or not tune_status()['active']):
+                    time.monotonic()>=contact_until or abs(time.monotonic()-requested)>.75 or not tune_status()['active']):
                     raise ValueError('Tune has ended.')
                 target_db=station.drive_db(expected)
                 client.sendall(b'ok')

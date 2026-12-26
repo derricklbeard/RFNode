@@ -33,7 +33,7 @@
 <div style="display:flex;justify-content:space-between"><small>−30 dB</small><small>0 dB</small></div>
 <button type="button" id="tune" class="primary" disabled aria-pressed="false">Tune · 1500 Hz</button>
 <output id="tuneResult" role="status"></output>
-<small id="hfTune">Press Tune to transmit, then Stop to release PTT. The Pi stops automatically within 25 seconds. Use a dummy load and low power. Tune requires an active receive-only profile with RTS or DTR.</small>
+<small id="hfTune">Press Tune to transmit, then Stop to release PTT. The Pi stops within 25 seconds or after 5 seconds without browser updates. Use a dummy load and low power. Tune requires an active receive-only profile with RTS or DTR.</small>
 <small id="tuneHint" role="status"></small>
 <small id="hfLevel"></small>
 </fieldset>
@@ -395,7 +395,7 @@ async function tuneAPI(action){
   const response=await fetch('/radio-api',{method:'POST',signal:controller.signal,
    headers:{'X-COTO-Action':'radio','Content-Type':'application/json'},body:JSON.stringify(action)});
   const data=await response.json();
-  if(!response.ok)throw Error(data.error||'Check radio PTT.');
+  if(!response.ok)throw Object.assign(Error(data.error||'Check radio PTT.'),{rejected:response.status===400});
   return data;
  }finally{clearTimeout(timeout)}
 }
@@ -430,7 +430,7 @@ async function tuneAction(action){
   out.textContent='Requesting tone…';
  }
  try{
-  const res=await tuneAPI(action);
+  const res=await tuneAPI({...action,token:state.test_token});
   if(res.test_token)state.test_token=res.test_token;
   if(id!==tuneGeneration)return;
   acceptLevels=res.active && res.remaining>0;
@@ -450,6 +450,9 @@ async function tuneAction(action){
   }else out.textContent=res.error||'PTT released · saved '+state.profiles[chosen()].drive_db+' dB';
  }catch(error){
   if(id!==tuneGeneration)return;
+  if(action.action==='test'&&error.rejected){
+   lockTune(false);out.textContent=error.message;return;
+  }
   out.textContent=error.message+' Check PTT. The Pi limits Tune to 25 seconds.';
   tuneBtn.disabled=false;
   tuneBtn.textContent='Stop · check radio';
@@ -467,7 +470,7 @@ tuneBtn.onclick=()=>{
  tuneAction({action:'test',name:p.name,test:'tune',drive_db:p.drive_db,token:state.test_token});
 };
 window.addEventListener('pagehide',()=>{
- if(tuning)fetch('/radio-api',{method:'POST',keepalive:true,headers:{'X-COTO-Action':'radio','Content-Type':'application/json'},body:JSON.stringify({action:'tune_stop'})}).catch(()=>{});
+ if(tuning)fetch('/radio-api',{method:'POST',keepalive:true,headers:{'X-COTO-Action':'radio','Content-Type':'application/json'},body:JSON.stringify({action:'tune_stop',token:state.test_token})}).catch(()=>{});
 });
 el('pttTest').onclick = () => testRadio('ptt');
 el('packetTest').onclick = () => testRadio(['xara500','xarafm','mercury','ardop'].includes(state.profiles[chosen()].modem)?'tone':'packet');

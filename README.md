@@ -114,6 +114,15 @@ Run `python3 -B test_continuity.py -v` with Python 3.11+ for temporary station
 fixtures, simulated modem and LinBPQ operations, and a loopback TCP relay test.
 The test uses ephemeral local ports and fake UDP transports.
 
+## Tune supervision
+
+Tune uses the existing radio page and monitor status requests to confirm
+browser contact. The worker stops the tone after five seconds without a
+renewal, including when the browser disconnects or the API stops responding.
+Renewals never extend the 25-second limit. A slow link or suspended browser
+can therefore end Tune early. Reload any open radio pages after upgrading.
+The continuity tests simulate serial control and playback without hardware.
+
 ## Network health
 
 While Wi-Fi has carrier and an IPv4 address, the portal checks the local

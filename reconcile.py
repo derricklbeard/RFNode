@@ -38,7 +38,7 @@ assert hashlib.sha256(outer['pilinbpq64']).hexdigest().encode() in outer['build.
 for name in ('mercury','ardopcf','xara-arm64.tgz'):
  assert hashlib.sha256(inner[name]).hexdigest().encode()+b'  '+name.encode() in inner['setup.sh'],name
 for name in ('setup.sh','guard-install.sh','guard.nft','coto-guard.service','nginx.conf','safari-nginx.conf',
-             'recovery.py','packet_monitor.py','rx_meter.py','scope.js','coto-stream.js'):
+             'recovery.py','radio_tests.py','packet_monitor.py','rx_meter.py','scope.js','coto-stream.js'):
  assert inner[name]==P('work/private',name).read_bytes(),name
 assert outer['BUILD'].strip()==build.encode()
 assert outer['bpq32.cfg']==inner['bpq32.cfg']

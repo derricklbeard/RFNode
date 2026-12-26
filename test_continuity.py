@@ -82,7 +82,34 @@ class Station(unittest.TestCase):
         h.do_GET=Mock(return_value=200)
         h.reply=Mock()
         h.do_POST()
+        self.last_reply=h.reply.call_args
         return 200 if h.do_GET.called else h.reply.call_args.args[0]
+
+    def test_tune_contact_and_save_after_disconnect(self):
+        profile=self.state['profiles']['FTX-1 HF']
+        profile.update(rx_only=True,drive_db=-12)
+        self.enterContext(patch.multiple(radios.Handler,pending=profile,tune_error='',
+            tune_result=None,next_contact=0,tune_start_token='previous'))
+        self.enterContext(patch.multiple(radios.radio_tests,SOCKET=None,TUNE=None))
+        send=self.enterContext(patch.object(radios.radio_tests,'request_test'))
+        status=self.enterContext(patch.object(radios.radio_tests,'tune_status',
+            return_value=dict(active=True,remaining=18,drive_db=-10,error='')))
+        self.assertEqual(self.request('test',name=profile['name'],test='tune',drive_db=-12),400)
+        self.request('tune_status',token='previous')
+        self.request('tune_stop',token='unrelated')
+        send.assert_not_called()
+        self.request('tune_status')
+        self.request('tune_status')
+        send.assert_called_once_with({},'contact')
+        self.assertFalse(self.saved)
+        status.return_value=dict(active=False,remaining=0,drive_db=-10,error='')
+        radios.ProfileServer.service_actions(None)
+        self.assertIsNone(radios.Handler.pending)
+        self.assertEqual(self.request('tune_status'),200)
+        self.assertEqual(self.last_reply.args[1]['drive_db'],-10)
+        self.assertEqual(len(self.saved),1)
+        self.assertEqual(self.saved[0]['profiles'][profile['name']]['drive_db'],-10)
+        self.assertFalse(self.restarts)
 
     def edit(self,**fields):
         self.assertEqual(self.request('station',station=dict(self.st,**fields)),200)
@@ -179,6 +206,98 @@ class Station(unittest.TestCase):
         self.assertFalse(radios.modem_changed(p,dict(p,frequency='7.1',txdelay=400,model='New')))
         for key,value in [('audio','Other'),('ptt','DTR'),('rx_only',False),('rx_channel','right')]:
             self.assertTrue(radios.modem_changed(p,dict(p,**{key:value})))
+
+class Tune(unittest.TestCase):
+    """No device calls. Simulate the serial lines and nonblocking playback."""
+    def setUp(self):
+        rt=self.rt=radios.radio_tests
+        self.now=0
+        self.mask=0
+        self.events=[]
+        self.profile=dict(ptt='RTS',serial='fake',audio='fake',band='HF',mode='audio',
+                          baud=300,rx_only=True,drive_db=-12)
+        self.player=Mock()
+        self.player.poll.return_value=None
+        self.player.kill.side_effect=lambda:self.events.append('kill')
+        self.port=Mock()
+        self.port.open.return_value=42
+        self.port.close.side_effect=lambda fd:self.events.append('close')
+        self.port.O_RDWR=self.port.O_NOCTTY=self.port.O_NONBLOCK=0
+        self.port.write.side_effect=self.write
+        term=Mock(TIOCM_RTS=4,TIOCM_DTR=2,TIOCMBIC=10,TIOCMBIS=11,TIOCMGET=12,
+                  TIOCEXCL=13,CRTSCTS=1,HUPCL=2)
+        term.tcgetattr.return_value=[0,0,0]
+        clock=types.SimpleNamespace(monotonic=lambda:self.now,sleep=self.advance)
+        import threading
+        self.enterContext(patch.multiple(rt,os=self.port,termios=term,time=clock,
+            fcntl=Mock(ioctl=self.ioctl),subprocess=Mock(Popen=Mock(return_value=self.player)),
+            runner=None,target_db=-12,played_db=None,started=threading.Event(),
+            cancel=threading.Event(),contact_until=5,tune_state=Mock()))
+
+    def ioctl(self,fd,op,arg=None):
+        if op==10:
+            self.mask&=~arg[0]
+            self.events.append('clear')
+        if op==11:
+            self.mask|=arg[0]
+            self.events.append('key')
+        if op==12:arg[0]=self.mask
+
+    def advance(self,seconds):
+        self.now+=seconds
+
+    def write(self,fd,block):
+        self.advance(.01)
+        return len(block)
+
+    def test_lost_browser(self):
+        self.rt.pulse(self.profile,None,True)
+        self.assertAlmostEqual(self.now,5,delta=.011)
+        self.assertEqual(self.mask,0)
+        self.assertEqual(self.events,['clear','key','clear','close','kill'])
+
+    def test_live_browser_cannot_extend_limit(self):
+        self.profile['ptt']='DTR'
+        def connected(fd,block):
+            self.rt.contact_until=self.now+5
+            return self.write(fd,block)
+        self.port.write.side_effect=connected
+        self.rt.pulse(self.profile,None,True)
+        self.assertAlmostEqual(self.now,24.85,delta=.011)
+        self.assertLess(self.now,25)
+        self.assertEqual(self.mask,0)
+
+    def test_contact_cannot_restart_expired_tune(self):
+        self.rt.runner=Mock()
+        listener=Mock()
+        client=Mock()
+        client.__enter__=Mock()
+        client.__exit__=Mock(return_value=False)
+        listener.accept.return_value=(client,None)
+        for now,requested,expected in [(2,2,7),(6,4,7),(7,7,7)]:
+            self.now=now
+            client.recv.return_value=json.dumps([{},'contact',requested]).encode()
+            self.rt.wait_for_test(listener,self.profile,True,{})
+            self.assertEqual(self.rt.contact_until,expected)
+
+    def test_audio_error_and_cancellation(self):
+        self.port.write.side_effect=BrokenPipeError()
+        with self.assertRaises(BrokenPipeError):self.rt.pulse(self.profile,None,True)
+        self.assertEqual(self.mask,0)
+        self.assertEqual(self.events[-3:],['clear','close','kill'])
+        self.rt.cancel.set()
+        self.rt.pulse(self.profile,None,True)
+        self.assertEqual(self.events.count('key'),1)
+        self.assertEqual(self.mask,0)
+
+    def test_start_status_error_stops_thread(self):
+        def pulse(*args):
+            self.rt.started.set()
+            self.rt.cancel.wait(2)
+        with patch.object(self.rt,'pulse',side_effect=pulse),patch.object(self.rt,'tune_status',side_effect=OSError):
+            with self.assertRaises(OSError):self.rt.start_tune(self.profile)
+        self.assertTrue(self.rt.cancel.is_set())
+        self.assertFalse(self.rt.runner.is_alive())
 
 class ProfilePolling(unittest.TestCase):
     def setUp(self):

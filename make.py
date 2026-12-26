@@ -3,6 +3,9 @@ import sys,os,shutil,tarfile,hashlib,yaml,secrets,base64,subprocess,struct
 from pyfatfs.PyFatFS import PyFatFS
 from PIL import Image,ImageDraw,ImageFont
 import qrcode
+if sys.argv[1:] not in ([],['--reconcile']):
+ sys.exit('Usage: python work/make.py [--reconcile] (offline)')
+if not __debug__:raise RuntimeError('Image checks require assertions')
 def sha(p):
  with open(p,'rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
 assert sha('work/raw.img')=='98cc906a3119b9edb3a4ac8d996ceb727a8e4bbfffcf6860f43bd573ca3c992b'
@@ -143,4 +146,4 @@ P('outputs/COTO-setup.txt').write_text('K6SPX-COTO-SETUP\nWi-Fi password: '+key+
 out.with_suffix('.sha256').write_text(sha(out)+'  '+out.name+'\n')
 print('IMAGE OK',out.stat().st_size)
 if '--reconcile' in sys.argv:
- subprocess.run([sys.executable,'work/reconcile.py','--live'],check=True)
+ subprocess.run([sys.executable,'work/reconcile.py'],check=True)

@@ -1,11 +1,14 @@
-import subprocess as sp, hashlib,io,tarfile,json,re,yaml
+import subprocess as sp, hashlib,io,tarfile,json,re,yaml,sys
 from pathlib import Path as P
 from pyfatfs.PyFatFS import PyFatFS
+if sys.argv[1:] not in ([],['--live']):
+ sys.exit('Usage: python work/reconcile.py [--live]')
+live_requested=sys.argv[1:]==['--live']
 def pi(cmd,data=None):
+ if not live_requested:raise RuntimeError('Offline verification cannot access the node')
  return sp.check_output(['ssh.exe','-o','BatchMode=yes','-o','ConnectTimeout=6','-o','StrictHostKeyChecking=yes','-o','HostKeyAlias=coto.local','-o','UserKnownHostsFile=outputs/COTO-current-hosts','-i','outputs/COTO-login','coto@192.168.4.33',cmd],input=data)
 def unpack(b):
  with tarfile.open(fileobj=io.BytesIO(b)) as t:return {m.name:t.extractfile(m).read() for m in t if m.isfile()}
-import sys
 if not __debug__:raise RuntimeError('Release checks require assertions')
 build=P('work/BUILD').read_text().strip()
 assert build.isascii() and build.isdecimal() and int(build)>0
@@ -18,11 +21,25 @@ sha=digest(img)
 assert sha==img.with_suffix('.sha256').read_text().split()[0]
 assert digest(img,545259520)==digest(P('work/raw.img'),545259520)
 with PyFatFS(str(img),offset=8388608,read_only=True) as fs:
+ config=fs.readtext('config.txt').splitlines()
+ assert 'dtparam=spi=on' in config and 'arm_64bit=1' in config
+ assert 'dtoverlay=dwc2,dr_mode=host' in config[config.index('[all]')+1:]
+ assert fs.exists('bcm2710-rpi-zero-2-w.dtb')
  b=fs.readbytes('coto.tgz')
  init=yaml.safe_load(fs.readtext('user-data'))['write_files'][0]['content'].encode()
  assert hashlib.sha256(b).hexdigest().encode() in init
  outer=unpack(b)
 inner=unpack(outer['private.tgz'])
+for page in ('starting','setup','url','joining','offline','bench','ready','failed'):
+ assert len(outer[page+'.raw'])==240*240*2,page
+for char in '0123456789.':
+ assert len(outer['glyph'+str(ord(char))])==15*26*2,char
+assert hashlib.sha256(outer['pilinbpq64']).hexdigest().encode() in outer['build.py']
+for name in ('mercury','ardopcf','xara-arm64.tgz'):
+ assert hashlib.sha256(inner[name]).hexdigest().encode()+b'  '+name.encode() in inner['setup.sh'],name
+for name in ('setup.sh','guard-install.sh','guard.nft','coto-guard.service','nginx.conf','safari-nginx.conf',
+             'recovery.py','packet_monitor.py','rx_meter.py','scope.js','coto-stream.js'):
+ assert inner[name]==P('work/private',name).read_bytes(),name
 assert outer['BUILD'].strip()==build.encode()
 assert outer['bpq32.cfg']==inner['bpq32.cfg']
 assert not re.search(rb'(?im)^\s*USER\s*=',inner['bpq32.cfg'])
@@ -37,8 +54,6 @@ files={**outer,**inner,'init.sh':init}
 for n,v in files.items():
  assert not re.search(rb'-----BEGIN [^-]*PRIVATE KEY-----',v),n
  if n.endswith('.py'):compile(v,n,'exec')
-import sys
-if '--live' in sys.argv:pi('sh -n',b'\n'.join(v for n,v in files.items() if n.endswith('.sh')))
 paths={}
 for n in inner:
  if n in ('setup.sh','xara-arm64.tgz','profiles.json','bpq32.cfg','local-cert.sh'):continue
@@ -65,7 +80,6 @@ for n in ['xara','xara-monitor']:
  files[n]=x[n]
  assert x[n][18:20]==bytes([183,0])
 for n in ['coto-install.service','coto-portal.service']:paths[n]='/etc/systemd/system/'+n
-assert hashlib.sha256(inner['xara-arm64.tgz']).hexdigest().encode() in inner['setup.sh']
 assert b'24.85' in inner['radio_tests.py'] and b'25 seconds' in inner['radio.html']
 assert b'tune_level' in inner['radios.py'] and b'DRIVELEVEL' in inner['station.py']
 assert b'--registered' in inner['radios.py'] and not json.loads(inner['profiles.json'])['station'].get('xara_registered_call')
@@ -85,11 +99,11 @@ for k in ('station.py','radios.py','profiles.json',*themes.pages):
 for file in ['nginx.conf','safari-nginx.conf']:
  assert b'sub_filter ' in inner[file] and b'data-xara src="/coto-bpq.js?' in inner[file]
  assert all(n in inner[file] for n in (b'/coto-xara.css',b'/coto-bpq.css',b'/coto-relay.ttf'))
-if '--live' not in sys.argv:
+if not live_requested:
  print('Offline image verified',sha,len(paths),'runtime files')
  sys.exit()
+pi('sh -n',b'\n'.join(v for n,v in files.items() if n.endswith('.sh')))
 live={line.split()[1]:line.split()[0] for line in pi('sudo sha256sum '+' '.join(paths.values())).decode().splitlines()}
-import sys
 sys.path.insert(0,'work/private')
 import station
 diff=[n for n,p in paths.items() if live.get(p)!=hashlib.sha256(files[n]).hexdigest()]

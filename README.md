@@ -18,7 +18,11 @@ The themed pages, LinBPQ and Xara share the bundled Black Ops One font at
 privately for one day. The generated styles retain the OFL notice. Running
 python work/themes.py also puts a copy beside the local HTML previews.
 
-With those inputs in place, run python work/make.py. The script validates its base image and writes the new image and checksum to outputs. Run python work/reconcile.py for offline image validation. Live reconciliation is specific to the existing COTO installation.
+With those inputs in place, run python work/make.py --reconcile to build and
+verify the image offline. The script writes the image and checksum to outputs.
+Run python work/reconcile.py to verify an existing image offline. Only the
+separate python work/reconcile.py --live command contacts the existing node
+over SSH and updates its release record after a successful comparison.
 
 The upstream Xara checkout is maintained separately. To recover the local source modifications, check out commit d4c1ef74196a3e563f07faf44bceb762f8032ea2 from https://github.com/NR5P/xara and apply patches/xara-d4c1ef7.patch from that checkout using git apply. The packaged ARM64 modem binaries are local build inputs.
 

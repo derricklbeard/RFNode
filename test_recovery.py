@@ -3,6 +3,8 @@ import base64
 from contextlib import chdir
 import io
 import json
+import re
+import ssl
 import os
 from pathlib import Path
 import shutil
@@ -20,10 +22,11 @@ SRC=ROOT/'private'
 sys.path[:0]=[str(SRC),str(ROOT)]
 if os.name=='nt':
     # Import Linux handlers for their pure validators only.
-    for module in ('pwd','fcntl','termios'):
+    for module in ('pwd','fcntl','termios','grp'):
         sys.modules[module]=types.ModuleType(module)
     socketserver.UnixStreamServer=object
 import recovery as r
+import safari,device
 import themes
 
 USERS=r.WEB+'users'
@@ -107,6 +110,128 @@ class Build(unittest.TestCase):
             self.assertIn('add_header Cache-Control "private, max-age=86400";',route)
             self.assertIn('add_header X-Frame-Options SAMEORIGIN always;',route)
             self.assertIn('add_header Referrer-Policy same-origin always;',route)
+
+class BrowserAccess(unittest.TestCase):
+    def setUp(self):
+        self.root=Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(safari,'ROOT',self.root))
+        self.enterContext(patch.object(os,'fchown',create=True))
+        if os.name=='nt':self.enterContext(patch.object(os,'fchmod',create=True))
+        self.allow=self.root/'allowed.map'
+        self.allow.write_bytes(b'')
+
+    def test_password_replacement_and_failure(self):
+        from unittest.mock import Mock
+        login=r.login
+        def digest(text,salt=None):
+            args=['-salt',salt] if salt else []
+            return openssl('passwd','-6',*args,'-stdin',stdin=text.encode()+b'\n').decode().strip()
+        users,starter=self.root/'users',self.root/'password'
+        self.enterContext(patch.multiple(login,ROOT=self.root,USERS=users,STARTER=starter,
+                                         fcntl=Mock(),digest=digest))
+        old,new='FixtureStarter123','FixtureChanged123'
+        login.change(None,old,starter=True)
+        initial=users.read_bytes()
+        save=login.save
+        def fail_users(path,text,mode):
+            if path==users:raise OSError('write')
+            save(path,text,mode)
+        with patch.object(login,'save',side_effect=fail_users):
+            with self.assertRaises(OSError):login.change(old,new)
+            with self.assertRaises(OSError):login.change(None,new,starter=True)
+        self.assertEqual(starter.read_text().strip(),old)
+        self.assertEqual(users.read_bytes(),initial)
+        login.change(old,new)
+        self.assertFalse(starter.exists())
+        with self.assertRaises(ValueError):login.change(old,'OtherFixture123')
+        self.assertEqual(users.read_text().strip(),'coto:'+digest(new,users.read_text().split('$')[2]))
+
+    def test_registry_rollback(self):
+        with patch.object(safari.subprocess,'run') as run:
+            safari.apply_devices({'phone':'A1'})
+            for failures in ([OSError('nginx check')],[None,OSError('restart'),None]):
+                run.side_effect=failures
+                with self.assertRaises(OSError):safari.apply_devices({})
+                self.assertEqual(safari.read_devices(),{'phone':'A1'})
+            run.side_effect=None
+            write=safari.atomic
+            def fail_registry(path,data):
+                if path.name=='devices.json':raise OSError('write')
+                write(path,data)
+            with patch.object(safari,'atomic',side_effect=fail_registry):
+                with self.assertRaises(OSError):safari.apply_devices({'phone':'A1','laptop':'B2'})
+            self.assertEqual(safari.read_devices(),{'phone':'A1'})
+            self.allow.write_bytes(b'')
+            with self.assertRaises(ValueError):safari.read_devices()
+
+    def test_download_expiry(self):
+        with patch.object(device.subprocess,'run') as timer:
+            first=device.publish(self.root,'phone',1,b'old')
+            second=device.publish(self.root,'phone',1,b'new')
+            self.assertEqual([c.args[0][-1] for c in timer.call_args_list],[str(first),str(second)])
+            first.unlink()
+            self.assertEqual(second.read_bytes(),b'new')
+            timer.side_effect=OSError('timer')
+            with self.assertRaises(OSError):device.publish(self.root,'phone',1,b'failed')
+            self.assertEqual(set(self.root.iterdir()),{second,self.allow})
+
+    def handshake(self,client):
+        # Two in-memory TLS endpoints, with no network listener.
+        server=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        server.load_cert_chain(self.root/'server/leaf.pem',self.root/'server/leaf.key')
+        server.load_verify_locations(self.root/'client/ca.pem')
+        server.verify_mode=ssl.CERT_REQUIRED
+        incoming,outgoing=ssl.MemoryBIO(),ssl.MemoryBIO()
+        peer=server.wrap_bio(incoming,outgoing,server_side=True)
+        browser=client.wrap_bio(outgoing,incoming,server_hostname=safari.PUBLIC)
+        for _ in range(10):
+            for endpoint in (browser,peer):
+                try:endpoint.do_handshake()
+                except ssl.SSLWantReadError:continue
+                if endpoint is peer:return peer.getpeercert()['serialNumber']
+        self.fail('Incomplete TLS handshake')
+
+    def test_separate_client_identities(self):
+        with patch.object(safari,'openssl',side_effect=openssl):
+            safari.initialize()
+            def session():
+                return ssl.create_default_context(cafile=str(self.root/'server/ca.pem'))
+            with self.assertRaises(ssl.SSLError):self.handshake(session())
+            browsers={}
+            for label in ('laptop','phone'):
+                work=self.root/label
+                work.mkdir()
+                serial=safari.issue(self.root/'client',label,'clientAuth',work)
+                browsers[label]=session()
+                browsers[label].load_cert_chain(work/'leaf.pem',work/'leaf.key')
+                self.assertEqual(self.handshake(browsers[label]),serial)
+                with patch.object(safari.subprocess,'run'):
+                    safari.apply_devices(dict(safari.read_devices(),**{label:serial}))
+            devices=safari.read_devices()
+            self.assertNotEqual(devices.pop('phone'),devices['laptop'])
+            with patch.object(safari.subprocess,'run'):safari.apply_devices(devices)
+            for label,client in browsers.items():
+                entry=(self.handshake(client)+' 1;').encode()
+                self.assertEqual(entry in self.allow.read_bytes().splitlines(),label=='laptop')
+
+    def test_launchers_and_auth_boundaries(self):
+        page=themes.render(SRC/'dashboard.html').split('id="console-heading"')[1].split('id="account"')[0]
+        links=re.findall(r'<a href="([^"]+)" target="_blank" rel="noopener">',page)
+        self.assertEqual(len(links),14)
+        for name in ('nginx.conf','safari-nginx.conf'):
+            cfg=(SRC/name).read_text(encoding='utf8')
+            self.assertIn('auth_basic_user_file /etc/coto-web/users;',cfg)
+            self.assertNotIn('auth_basic off',cfg)
+            route=cfg.split('location / {')[-1]
+            self.assertIn('proxy_pass http://127.0.0.1:8008;',route)
+            self.assertIn('proxy_set_header Authorization "";',route)
+            self.assertNotIn('proxy_set_header Cookie "";',route)
+            pattern=next(line.strip().split()[0][1:] for line in cfg.splitlines()
+                         if '~^cross-site:GET:navigate:document:1:' in line)
+            for path in links:self.assertRegex('cross-site:GET:navigate:document:1:'+path,pattern)
+        self.assertIn('ssl_verify_client on;',cfg)
+        self.assertIn('if ($authorized_device = 0) { return 403; }',cfg)
+        self.assertIn('location ^~ /enroll/ { return 404; }',cfg)
 
 class Recovery(unittest.TestCase):
     @classmethod

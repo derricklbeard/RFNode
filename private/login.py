@@ -21,6 +21,7 @@ def save(path,data,mode):
             if mode==0o640: os.fchown(f.fileno(),0,ROOT.stat().st_gid)
             os.fchmod(f.fileno(),mode)
             os.fsync(f.fileno())
+            f.close()
             os.replace(name,path)
         finally:
             name.unlink(missing_ok=True)
@@ -39,9 +40,14 @@ def change(current,new,*,starter=False):
             if current==new: raise ValueError('Choose a different password.')
         hashed=digest(new)
         if not hashed.startswith('$6$'):raise RuntimeError('Hash failed')
+        previous=STARTER.read_text() if STARTER.exists() else None
         if starter:save(STARTER,new+'\n',0o600)
         else:STARTER.unlink(missing_ok=True)
-        save(USERS,'coto:'+hashed+'\n',0o640)
+        try:save(USERS,'coto:'+hashed+'\n',0o640)
+        except OSError:
+            if previous is not None:save(STARTER,previous,0o600)
+            elif starter:STARTER.unlink(missing_ok=True)
+            raise
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,*args):pass
@@ -60,7 +66,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(403,'Use the dashboard form.')
             data=json.loads(self.rfile.read(length))
             change(data['current'],data['new'])
-            self.reply(200,'Password saved. Use your new password when prompted. If the prompt repeats, close this tab and reopen the dashboard.')
+            self.reply(200,'Password saved. Use your new password when prompted. If the prompt repeats, quit the browser and reopen the dashboard.')
         except (TypeError,KeyError,json.JSONDecodeError,UnicodeError):self.reply(400,'Invalid request.')
         except ValueError as e:self.reply(400,str(e))
         except Exception:self.reply(503,'Could not save. Check the node before retrying.')

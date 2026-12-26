@@ -36,9 +36,14 @@ def issue(directory,identity,kind,work):
 
 def atomic(path,data,mode=0o600):
     with tempfile.NamedTemporaryFile(dir=path.parent,delete=False) as f:
-        f.write(data)
-        os.fchmod(f.fileno(),mode)
-    os.replace(f.name,path)
+        try:
+            f.write(data)
+            f.flush()
+            os.fchmod(f.fileno(),mode)
+            f.close()
+            os.replace(f.name,path)
+        finally:
+            Path(f.name).unlink(missing_ok=True)
 
 def initialize():
     for name in ['server','client']:
@@ -62,12 +67,42 @@ def payload(t,label,content):
     return dict(PayloadType=t,PayloadDisplayName=label,PayloadIdentifier='net.coto.'+ident,
                 PayloadUUID=ident.upper(),PayloadVersion=1,PayloadContent=content)
 
+def device_map(devices):
+    if not isinstance(devices,dict) or not all(
+            re.fullmatch('[A-Za-z0-9_-]{1,32}',name) and isinstance(serial,str)
+            and re.fullmatch('[0-9A-F]{2,40}',serial) for name,serial in devices.items()):
+        raise ValueError('Invalid device registry.')
+    if len(set(devices.values()))!=len(devices):raise ValueError('Duplicate certificate serial.')
+    return ''.join(serial+' 1;\n' for serial in devices.values()).encode()
+
+def read_devices():
+    db=ROOT/'devices.json'
+    devices=json.loads(db.read_bytes()) if db.exists() else {}
+    if sorted(device_map(devices).splitlines())!=sorted((ROOT/'allowed.map').read_bytes().splitlines()):
+        raise ValueError('Device registry and enrollment map disagree. Check both before changing access.')
+    return devices
+
 def apply_devices(devices):
-    entries=''.join(serial+' 1;\n' for serial in devices.values())
-    atomic(ROOT/'allowed.map',entries.encode())
-    subprocess.run(['nginx','-t','-c','/usr/local/lib/coto/safari-nginx.conf'],check=True)
-    subprocess.run(['systemctl','restart','coto-safari'],check=True)
-    atomic(ROOT/'devices.json',json.dumps(devices).encode())
+    # The caller holds the enrollment lock. Keep the previous files for rollback
+    # until nginx has checked the map and the remote service has restarted.
+    allow,db=ROOT/'allowed.map',ROOT/'devices.json'
+    restart=['systemctl','restart','coto-safari']
+    old_map=allow.read_bytes()
+    old_db=db.read_bytes() if db.exists() else None
+    committed=False
+    atomic(allow,device_map(devices))
+    try:
+        subprocess.run(['nginx','-t','-c','/usr/local/lib/coto/safari-nginx.conf'],check=True)
+        atomic(db,json.dumps(devices).encode())
+        committed=True
+        subprocess.run(restart,check=True)
+    except Exception:
+        atomic(allow,old_map)
+        if committed:
+            if old_db is None:db.unlink()
+            else:atomic(db,old_db)
+            subprocess.run(restart,check=True)
+        raise
 
 def main():
     os.umask(0o077)
@@ -77,8 +112,7 @@ def main():
         initialize()
         cmd=sys.argv[1]
         if cmd=='init':return
-        db=ROOT/'devices.json'
-        devices=json.loads(db.read_text()) if db.exists() else {}
+        devices=read_devices()
         if cmd=='list':
             print('\n'.join(sorted(devices)))
             return

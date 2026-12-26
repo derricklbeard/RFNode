@@ -87,6 +87,25 @@ It tests kernel packet delivery and filtering, without starting COTO services
 or using station credentials. Include private/meter.py and private/ip-services
 alongside private/guard.nft to test uplink byte counts across rule reloads.
 
+## Browser access
+
+The local dashboard uses HTTP Basic authentication over HTTPS. Remote access
+also requires a trusted client certificate whose serial is on the enrollment
+list. A browser may share login state across tabs. For a shared computer,
+use a private window and close all private windows when finished. An existing
+terminal connection can outlive a password change.
+
+Each LAN enrollment link expires independently after ten minutes. A failed
+device change rolls back the allowlist and registry on handled errors.
+If revocation fails, treat the device as still authorized. Check the service
+and retry the revocation. If the registry and allowlist disagree after an
+interruption, reconcile them before changing devices.
+
+Run `python3 -B test_recovery.py BrowserAccess` with OpenSSL for isolated
+certificate, password, expiry and proxy configuration checks. The TLS tests
+use memory buffers. A running nginx and real browser sessions require a
+separate integration test.
+
 ## Cellular accounting
 
 The five-minute history checkpoint includes WAN counter baselines for the

@@ -4,7 +4,7 @@ import sys
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import station,network
 import argparse,base64,datetime,hmac,io,json,os,re,shutil,subprocess,tarfile,tempfile
-import login,meter,radios,telnet_users
+import login,meter,radios,telnet_users,safari
 WEB='etc/coto-web/'
 SAF='etc/coto-safari/'
 WG='etc/wireguard/'
@@ -95,9 +95,7 @@ def validate_devices(data):
             and len(set(entries))==len(entries),'Invalid enrollment map')
     if SAF+'devices.json' in data:
         devices=document(data[SAF+'devices.json'])
-        require(all(re.fullmatch('[A-Za-z0-9_-]{1,32}',name) and isinstance(serial,str)
-                    for name,serial in devices.items()) and
-                sorted(entries)==sorted(serial+' 1;' for serial in devices.values()),
+        require(sorted(entries)==sorted(safari.device_map(devices).decode('ascii').splitlines()),
                 'Device registry and enrollment map disagree')
 
 def validate_profiles(state):

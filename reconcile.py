@@ -45,7 +45,7 @@ assert b'ExecStartPre=/usr/bin/test -r /run/coto-profiles/services' in inner['li
 for name in ('mercury','ardopcf','xara-arm64.tgz'):
  assert hashlib.sha256(inner[name]).hexdigest().encode()+b'  '+name.encode() in inner['setup.sh'],name
 for name in ('setup.sh','guard-install.sh','guard.nft','coto-guard.service','nginx.conf','safari-nginx.conf',
-             'radios.py','coto-profiles.service','linbpq.service',
+             'radios.py','coto-profiles.service','linbpq.service','safari.py','device.py','login.py',
              'recovery.py','meter.py','radio_tests.py','packet_monitor.py','rx_meter.py','scope.js','coto-stream.js'):
  assert inner[name]==P('work/private',name).read_bytes(),name
 assert outer['BUILD'].strip()==build.encode()

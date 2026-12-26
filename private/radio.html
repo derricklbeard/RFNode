@@ -198,8 +198,9 @@ function groups() {
 
   el('driveOptions').hidden=!arq&&!hf;
   const selected=state.profiles[chosen()];
+  const serialRequired = ['RTS','DTR'].includes(el('ptt').value);
   const reason=!audio?'An external TNC controls transmission. Use its own test controls.':
-    !['RTS','DTR'].includes(el('ptt').value)?el('ptt').value+' cannot be keyed and released by these tests. Tests require RTS or DTR.':
+    !serialRequired?el('ptt').value+' cannot be keyed and released by these tests. Tests require RTS or DTR.':
     dirty?'Save the profile before testing.':selected?.setup?'Complete device setup and save the profile.':
     !active?'Activate this profile in Communication ports.':!selected?.rx_only?'Switch to receive only before testing.':
     !state.devices.audio.includes(selected.audio)||!state.devices.serial.includes(selected.serial)?
@@ -220,13 +221,12 @@ function groups() {
   el('ftxTemplateHelp').textContent=active
     ?'Deactivate this profile to apply a hardware template.'
     :'Fills the FTX-1 hardware fields. Edit any field below before saving this profile.';
-  const serialRequired = ['RTS','DTR'].includes(el('ptt').value);
   const ready = el('audio').value && (!serialRequired || el('serial').value);
   el('deviceHint').textContent = ready ?
     'Audio: ' + el('audio').value + ' · RX ' + el('rx_channel').selectedOptions[0].text + ' · PTT ' + el('ptt').value :
     'Connect the interface and refresh, or choose devices under Advanced settings.';
   el('save').disabled = audio && !ready && !nameOnlyChange();
-  el('serialGroup').hidden = !(mode === 'serial' || (audio && ['RTS','DTR'].includes(el('ptt').value)));
+  el('serialGroup').hidden = !(mode === 'serial' || (audio && serialRequired));
   el('rateGroup').hidden = mode !== 'serial';
   el('tcpGroup').hidden = mode !== 'tcp';
   const speed = state.bands[el('band').value];

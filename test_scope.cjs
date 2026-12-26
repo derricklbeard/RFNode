@@ -64,7 +64,33 @@ async function check(modem,fastRate){
   await assert.rejects(ctx.readBatch(new Response(body,{headers:{'Content-Type':'application/octet-stream'}})));
  }
 }
+function checkBands(){
+ const select=src.slice(src.indexOf('function select(){'),src.indexOf('const pollInterval='));
+ const preview=src.slice(src.indexOf('function renderTxSpectrum('),src.indexOf('function renderTelemetry('));
+ for(const [baud,width,expected,tones] of [
+  [300,0,[1339,1700,2061],[1600,1700,1800]],
+  [1200,0,[1014,1700,2386],[1200,1700,2200]],
+  [9600,0,[],null],
+  [0,500,[1250,1500,1750],null],
+  [0,2000,[500,1500,2500],null],
+  [0,2300,[350,1500,2650],null]
+ ]){
+  let rx,tx;
+  const ctx={ports:{value:'5',selectedOptions:[{dataset:{baud,width}}]},
+   arqMonitor:!!width,ardop:width===2000,mercury:width===2300,run:false,
+   halt(){},reset(){},el:()=>({}),document:{querySelector:()=>({})},
+   graph:(_,max,marks)=>rx=[...marks],sample:(_,max,marks)=>tx=[...marks],
+   txPreview:null,clearSpectrum(){},atob,baud};
+  vm.runInNewContext(select+'\nselect()',ctx);
+  assert.deepEqual(rx,expected);
+  if(tones){
+   vm.runInNewContext(preview+'\nrenderTxSpectrum({id:1,baud,bins:"AA=="})',ctx);
+   assert.deepEqual(tx,tones);
+  }
+ }
+}
 async function test(){
+ checkBands();
  for(const modem of ['direwolf','mercury','ardop'])for(const fast of [false,true])await check(modem,fast);
 }
 test().catch(e=>{console.error(e);process.exitCode=1});

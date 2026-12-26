@@ -302,7 +302,7 @@ def wait_for_test(listener, profile, running, st, verify):
                 if (not running or not runner or not runner.is_alive() or cancel.is_set() or
                     time.monotonic()>=contact_until or abs(time.monotonic()-requested)>.75 or not tune_status()['active']):
                     raise ValueError('Tune has ended.')
-                target_db=station.drive_db(expected)
+                target_db=station.modem_drive(profile,expected)
                 client.sendall(b'ok')
                 return
             if action=='stop':

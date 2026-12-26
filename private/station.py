@@ -272,17 +272,21 @@ def xara_label(p):
     bw=xara_settings(p)['bandwidth']
     return 'VARA FM '+bw.title() if p.get('modem')=='xarafm' else f'VARA HF {bw} Hz'
 
+def modem_drive(p,value):
+    level=drive_db(value)
+    if p.get('modem')=='mercury' and level<-20:raise ValueError('Mercury drive must be between -20 and 0 dB.')
+    return level
+
 def xara_settings(p):
     bw=p.get('bandwidth',500)
-    drive=p.get('drive_db',-12)
-    if p.get('modem')=='mercury' and drive_db(drive)<-20:raise ValueError('Mercury drive must be between -20 and 0 dB.')
+    drive=modem_drive(p,p.get('drive_db',-12))
     if p.get('modem')=='ardop':
         if type(bw)!=int or bw not in (200,500,1000,2000):raise ValueError('Select 200, 500, 1000 or 2000 Hz for ARDOP.')
     elif p.get('modem')=='xarafm':
         if bw not in ('narrow','wide'):raise ValueError('Choose Narrow or Wide for VARA FM.')
     elif type(bw)!=int or bw not in (500,2300,2750):
         raise ValueError('Select 500, 2300 or 2750 Hz.')
-    return dict(bandwidth=bw,drive_db=drive_db(drive))
+    return dict(bandwidth=bw,drive_db=drive)
 
 KINDS={1:'vara',4:'fm',5:'hf',6:'vhf'}
 BANDS={'ardop':('HF',),'mercury':('HF',),'vhf':('VHF',),'hf':('HF',),'uhf':('UHF',),'vara':('HF',),'fm':('VHF','UHF')}

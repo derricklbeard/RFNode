@@ -20,6 +20,7 @@ STATE = Path('/var/lib/coto-profiles')
 DB = STATE / 'profiles.json'
 DEFAULT = {'name':'Network only','mode':'off'}
 MODES = {'off','audio','serial','tcp'}
+SERIAL_PTT=('RTS','DTR')
 BANDS = {'VHF':1200, 'UHF':1200, 'HF':300}
 ALSA_CONFIG = Path('/run/coto-radio/alsa.conf')
 PRESETS = {
@@ -122,7 +123,7 @@ def clean(p):
         if v['interface'] not in ('internal','digirig','rim'):
             raise ValueError('Select a supported audio interface.')
         if not re.fullmatch(r'[A-Za-z0-9_]{1,31}',p['audio']): raise ValueError('Invalid ALSA card ID.')
-        if p['ptt'] not in ('VOX','CM108','RTS','DTR'): raise ValueError('Unsupported PTT method.')
+        if p['ptt'] not in (*SERIAL_PTT,'VOX','CM108'): raise ValueError('Unsupported PTT method.')
         if 'band' in p:
             if p['band']=='UHF' and p.get('modem')=='xarafm':
                 v.update(band='UHF')
@@ -145,7 +146,7 @@ def clean(p):
         v.update(station.options(dict(p,band=v.get('band'))))
         if p.get('rx_only') is True:
             v['rx_only'] = True
-    if mode == 'serial' or v.get('ptt') in ('RTS','DTR'):
+    if mode == 'serial' or v.get('ptt') in SERIAL_PTT:
         if not re.fullmatch(r'/dev/serial/by-(?:id|path)/[A-Za-z0-9:._+%-]+',p['serial']):
             raise ValueError('Choose a stable serial device path.')
         v['serial']=p['serial']
@@ -162,7 +163,7 @@ def clean(p):
         bands=('VHF','UHF') if p['modem']=='xarafm' else ('HF',)
         if mode!='audio' or p.get('band') not in bands:
             raise ValueError('Use HF audio for Mercury or VARA HF or VHF/UHF audio for VARA FM.')
-        if v['ptt'] not in ('RTS','DTR','VOX'):
+        if v['ptt'] not in (*SERIAL_PTT,'VOX'):
             raise ValueError('Use RTS, DTR or VOX for this modem.')
         if p.get('modem')=='ardop' and v['ptt']!='RTS':raise ValueError('ARDOP requires serial RTS for this profile.')
         if v['beacon_enabled']!='no':
@@ -324,6 +325,25 @@ def receive_device(device, channel, share):
     ALSA_CONFIG.write_text(config)
     return 'coto_rx'
 
+def modem_audio(p,share):
+    """Resolve a validated software modem's audio and automatic keying at startup."""
+    device=f"plughw:CARD={p['audio']},DEV=0"
+    capture=receive_device(device,p['rx_channel'],share)
+    # Keep the saved PTT selection for independently authorized bench tests.
+    if p.get('rx_only'):return capture,'null',None,None
+    ptt=p['ptt']
+    serial=p['serial'] if ptt in SERIAL_PTT else None
+    playback=device
+    ardop=p.get('modem')=='ardop'
+    if ardop or station.packet_hf(p):
+        # Per-process gain only. ARDOP needs a plug PCM for resampling.
+        route='coto_ardop_tx' if ardop else 'coto_packet_tx'
+        gain=10**(p['drive_db']/20)
+        with ALSA_CONFIG.open('a') as f:
+            f.write(f'pcm.{route} {{ type route slave.pcm "{device}" slave.channels 1 ttable.0.0 {gain:.9f} }}\n')
+        playback='plug:'+route if ardop else route
+    return capture,playback,ptt,serial
+
 def command(p,share=True,st=station.DEFAULT):
     p=clean(p)
     station.check_assignment(p,st)
@@ -333,26 +353,17 @@ def command(p,share=True,st=station.DEFAULT):
     if p['mode']=='off': return []
     if p['mode']=='tcp': return ['socat',listen,f"TCP4:{p['host']}:{p['port']},connect-timeout=8"]
     if p['mode']=='serial': return ['socat',listen,f"FILE:{p['serial']},rawer,b{p['rate']},echo=0"]
-    config=folder(num)/'direwolf.conf'
-    device = f"plughw:CARD={p['audio']},DEV=0"
-    capture = receive_device(device, p['rx_channel'],share)
-    playback = 'null' if p.get('rx_only') else device
+    capture,playback,ptt,serial=modem_audio(p,share)
     if p.get('modem')=='ardop':
-        if not p['rx_only']:
-            gain=10**(p['drive_db']/20)
-            with ALSA_CONFIG.open('a') as f:
-                f.write(f'pcm.coto_ardop_tx {{ type route slave.pcm "{device}" slave.channels 1 ttable.0.0 {gain:.9f} }}\n')
-            playback='plug:coto_ardop_tx'
         # A plug PCM resamples the shared 48 kHz input to ARDOP's 12 kHz.
         args=[ARDOP,'--nologfile','--hostcommands',f"ARQBW {p['bandwidth']}MAX",
               str(endpoint),'plug:'+capture,playback]
-        if not p['rx_only']:args[1:1]=['--ptt',p['serial']]
+        if serial:args[1:1]=['--ptt',serial]
         return args
     if p.get('modem')=='mercury':
         # Local two-socket TNC. The optional upstream UI stays off.
         ini=folder(num)/'mercury.ini'
-        serial=not p['rx_only'] and p['ptt'] in ('RTS','DTR')
-        keying=('method=serial\ndevice='+p['serial']+'\nline='+p['ptt'].lower()) if serial else 'method=none'
+        keying=('method=serial\ndevice='+serial+'\nline='+ptt.lower()) if serial else 'method=none'
         ini.write_text('[main]\nui_enabled=false\nwaterfall_enabled=false\n'
                        f'broadcast_tcp_port={8700+num}\n[ptt]\n{keying}\n'
                        f"[audio]\ntx_gain_db={p['drive_db']}\n[arq]\nmax_keydown_s=30\n")
@@ -363,22 +374,16 @@ def command(p,share=True,st=station.DEFAULT):
               '--ui-addr','127.0.0.1','--ui-port',str(8600+num),'--audio','alsa','--capture',capture,
               '--playback',playback,'--addr','127.0.0.1','--port',str(endpoint),'--kiss-port','off']
         if station.xara_registered(st):args.append('--registered')
-        if not p['rx_only']:
-            method=p['ptt'].lower()
-            if method!='vox':method+=':'+p['serial']
+        if ptt:
+            method=ptt.lower()
+            if serial:method+=':'+serial
             args+=['--radio','--ptt',method,'--ptt-max-s','30']
         return args
-    if station.packet_hf(p) and not p.get('rx_only'):
-        # Private per-process ALSA route. Never change the shared USB mixer.
-        gain=10**(p['drive_db']/20)
-        with ALSA_CONFIG.open('a') as f:
-            f.write(f'pcm.coto_packet_tx {{ type route slave.pcm "{device}" slave.channels 1 ttable.0.0 {gain:.9f} }}\n')
-        playback='coto_packet_tx'
+    config=folder(num)/'direwolf.conf'
     lines=[f"ADEVICE {capture} {playback}",'ACHANNELS 1','ARATE 48000','CHANNEL 0',
            'MYCALL '+station.address(st),f"MODEM {p['baud']}",'KISSPORT 0',f'KISSPORT {endpoint}','AGWPORT 0']
-    if not p.get('rx_only'):
-        if p['ptt']=='CM108': lines.append('PTT CM108')
-        elif p['ptt'] in ('DTR','RTS'): lines.append(f"PTT {p['serial']} {p['ptt']}")
+    if ptt=='CM108':lines.append('PTT CM108')
+    elif serial:lines.append(f'PTT {serial} {ptt}')
     config.write_text('\n'.join(lines)+'\n')
     return ['direwolf','-t','0','-c',str(config)]
 
@@ -436,6 +441,15 @@ def folder(num):
 def use_test_port(num):
     radio_tests.SOCKET=folder(num)/'test.sock'
     radio_tests.TUNE=folder(num)/'tune.json'
+
+def require_devices(p):
+    if p['mode'] not in ('serial','audio'):return
+    devices=inventory()
+    if 'audio' in p and p['audio'] not in devices['audio']:raise ValueError('Audio device is absent.')
+    if 'serial' in p and p['serial'] not in devices['serial']:raise ValueError('Serial device is absent.')
+
+def same_hardware(p,q):
+    return all(p.get(k)==q.get(k) for k in ('mode','audio','interface','ptt','serial'))
 
 def identify(p):
     # Include the physical plug, VID/PID and serial where available. ALSA
@@ -847,8 +861,7 @@ class Handler(BaseHTTPRequestHandler):
                 if (Handler.pending is None or data.get('token')!=Handler.test_token or
                     data.get('name')!=Handler.pending['name']):
                     raise ValueError('Tune selection expired.')
-                level=station.drive_db(data.get('drive_db'))
-                if Handler.pending.get('modem')=='mercury' and level<-20:raise ValueError('Minimum Mercury drive is -20 dB.')
+                level=station.modem_drive(Handler.pending,data.get('drive_db'))
                 radio_tests.request_test(level,'level')
                 return self.reply(200,{'ok':True})
             if Handler.finish_tune()['active']:
@@ -943,7 +956,7 @@ class Handler(BaseHTTPRequestHandler):
                 if existing and existing.get('rf_port')!=p.get('rf_port') and p['mode']=='audio' and not p.get('rx_only'):
                     raise ValueError('Save the new port in receive-only mode first.')
                 if p['name'] in state['enabled'] and p.get('rf_port')!=current.get('rf_port'):
-                    if p['mode']!='audio' or any(p.get(k)!=current.get(k) for k in ('mode','audio','interface','ptt','serial')):
+                    if p['mode']!='audio' or not same_hardware(p,current):
                         raise ValueError('Activate Network only before changing active hardware.')
                 elif p['name'] in state['enabled']:
                     if current['mode']!='off':current=dict(current,**station.beacon(p))
@@ -953,10 +966,7 @@ class Handler(BaseHTTPRequestHandler):
                         if bool(current.get('rx_only')) != bool(p.get('rx_only')):
                             if data.get('token') != Handler.test_token or type(data['profile'].get('rx_only')) is not bool:
                                 raise ValueError('Refresh before changing operation.')
-                            if not p.get('rx_only'):
-                                devices=inventory()
-                                if p['audio'] not in devices['audio'] or ('serial' in p and p['serial'] not in devices['serial']):
-                                    raise ValueError('Connect the selected audio and PTT devices first.')
+                            if not p.get('rx_only'):require_devices(p)
                         current = dict(current, rx_channel=p['rx_channel'], **station.options(p))
                         current.pop('rx_only', None)
                         if station.is_arq(p):
@@ -975,7 +985,10 @@ class Handler(BaseHTTPRequestHandler):
                 elif p['mode']!='off' and not (renamed and p==existing):
                     try:state.setdefault('pins',{})[p['name']]=identify(p)
                     except (OSError,ValueError):
-                        if p['name'] in state.get('pins',{}):raise ValueError('Reconnect the saved USB interface before editing.')
+                        # Editing a disconnected inactive profile must not discard its pins.
+                        enabling_tx=existing.get('rx_only') and not p.get('rx_only')
+                        if p['name'] in state.get('pins',{}) and (not same_hardware(p,existing) or enabling_tx):
+                            raise ValueError('Reconnect the saved USB interface before changing hardware or enabling transmit.')
                 state['profiles'][p['name']]=p
             elif data['action']=='activate':
                 p=state['profiles'][data['name']]
@@ -988,9 +1001,7 @@ class Handler(BaseHTTPRequestHandler):
                 if xara(p) and not os.access(XARA,os.X_OK):
                     raise ValueError('Install Xara before activating this profile.')
                 clean(p)
-                dev=inventory()
-                if 'audio' in p and p['audio'] not in dev['audio']: raise ValueError('Audio device is absent.')
-                if 'serial' in p and p['serial'] not in dev['serial']: raise ValueError('Serial device is absent.')
+                require_devices(p)
                 activate(state,p['name'],data.get('replace',[]))
             elif data['action'] in ('restart','deactivate'):
                 if name not in state['enabled']:raise ValueError('Select an enabled radio.')

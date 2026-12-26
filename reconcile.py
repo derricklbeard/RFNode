@@ -44,6 +44,11 @@ assert b'After=coto-guard.service coto-profiles.service' in inner['linbpq.servic
 assert b'ExecStartPre=/usr/bin/test -r /run/coto-profiles/services' in inner['linbpq.service']
 for name in ('mercury','ardopcf','xara-arm64.tgz'):
  assert hashlib.sha256(inner[name]).hexdigest().encode()+b'  '+name.encode() in inner['setup.sh'],name
+# Match the ARM64 executable verified against Cargo's ALSA + registered build.
+xara=unpack(inner['xara-arm64.tgz'])['xara']
+assert hashlib.sha256(xara).hexdigest()=='34f1c378b8720efc4e5f676209cd82cb7021eb53860b1f7a212933be0ab0956b'
+assert b'COTO_DRIVE_SOCKET' in xara and b'not built with registered features' not in xara
+del xara
 for name in ('setup.sh','guard-install.sh','guard.nft','coto-guard.service','nginx.conf','safari-nginx.conf',
              'community.py','network.py','telnet_users.py','coto-network.service',
              'radios.py','coto-profiles.service','linbpq.service','safari.py','device.py','login.py',

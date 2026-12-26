@@ -181,6 +181,33 @@ Run `python3 -B test_continuity.py -v` with Python 3.11+ for temporary station
 fixtures, simulated modem and LinBPQ operations, and a loopback TCP relay test.
 The test uses ephemeral local ports and fake UDP transports.
 
+## Modem launch and testing
+
+The profile editor and activation path validate the saved device selection.
+An inactive, disconnected profile can retain its USB pins while you edit other
+settings. A pinned profile needs the devices present to change hardware or
+switch from receive-only to transmit. Workers recheck device identity on
+reconnect. Bench operations keep their own authorization and release checks.
+
+At modem startup, `radios.command` resolves the local endpoint. Serial and TCP
+KISS return their bridges immediately. Software modems use `modem_audio` to
+resolve capture, playback, effective PTT and serial path once. Receive-only
+uses null playback with no automatic keying. VOX uses transmit audio, and
+Dire Wolf supports CM108 HID. ARDOP requires RTS and uses a resampling route.
+Mercury keeps its gain in its INI. Xara takes native drive and radio options.
+
+The packaged Xara executable matches the local ARM64 Cargo build with
+`alsa` and `registered` enabled. The image check pins that executable's hash.
+Only enable registered speed for a licensed callsign. Recheck the feature
+list and drive socket support when replacing the executable.
+
+Run `python3 -B test_continuity.py ModemLaunch` for fixture-based command,
+file, bandwidth and gain checks. Run `node test_scope.cjs` to check the
+display markers and polling. HF packet uses 300 baud with 1600 and 1800 Hz
+tones. The monitor calculates the default RX filter edges at 1339 and
+2061 Hz, centered on 1700 Hz. These are calculated guides. A bench test
+is needed to measure the actual audio response.
+
 ## Tune supervision
 
 Tune uses the existing radio page and monitor status requests to confirm

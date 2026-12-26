@@ -37,6 +37,120 @@ def fixture():
     state['active']='FTX-1 HF'
     return station.migrate(state)
 
+class ModemLaunch(unittest.TestCase):
+    serial='/dev/serial/by-id/fixture-radio'
+    device='plughw:CARD=Fixture,DEV=0'
+    def setUp(self):
+        root=Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(radios,'RUN',root))
+        self.enterContext(patch.object(radios,'ALSA_CONFIG',root/'alsa.conf'))
+        self.st=fixture()['station']
+        self.st['xara_registered_call']=''
+
+    def profile(self,modem,num,band,bw,ptt,rx):
+        return dict(name='Fixture',mode='audio',modem=modem,band=band,rf_port=num,
+                    bandwidth=bw,drive_db=-12,ptt=ptt,rx_only=rx,audio='Fixture',serial=self.serial)
+
+    def test_native_launches(self):
+        for modem,num,band,widths in [
+            ('direwolf',5,'HF',[300]),('direwolf',6,'VHF',[1200]),
+            ('xara500',1,'HF',[500,2300,2750]),('xarafm',4,'VHF',['narrow','wide']),
+            ('xarafm',4,'UHF',['narrow','wide']),('mercury',7,'HF',[500,2300,2750]),
+            ('ardop',8,'HF',[200,500,1000,2000])]:
+            for bw in widths:
+                for ptt in ('RTS','DTR','VOX','CM108'):
+                    for rx in (True,False):
+                        p=self.profile(modem,num,band,bw,ptt,rx)
+                        with self.subTest(modem=modem,band=band,bw=bw,ptt=ptt,rx=rx):
+                            if (modem=='ardop' and ptt!='RTS') or (modem!='direwolf' and ptt=='CM108'):
+                                with self.assertRaises(ValueError):radios.command(p,True,self.st)
+                            else:self.check_launch(p)
+
+    def check_launch(self,p):
+        num,modem,rx,ptt,bw=(p[k] for k in ('rf_port','modem','rx_only','ptt','bandwidth'))
+        folder=radios.folder(num)
+        folder.mkdir(exist_ok=True)
+        args=radios.command(p,True,self.st)
+        alsa=radios.ALSA_CONFIG.read_text()
+        self.assertIn('hw:CARD=Fixture,DEV=0',alsa)
+        self.assertIn('type dsnoop',alsa)
+        endpoint=str(station.endpoint(num))
+        serial=not rx and ptt in ('RTS','DTR')
+        playback='null' if rx else self.device
+        native=' '.join(args)
+        if modem=='direwolf':
+            native=(folder/'direwolf.conf').read_text()
+            if not rx and bw==300:playback='coto_packet_tx'
+            for row in ('ADEVICE coto_rx '+playback,'MODEM '+str(bw),'KISSPORT '+endpoint,
+                        'MYCALL '+station.address(self.st)):
+                self.assertIn(row,native.splitlines())
+            key=[line for line in native.splitlines() if line.startswith('PTT ')]
+            self.assertEqual(key,['PTT '+self.serial+' '+ptt] if serial else
+                             ['PTT CM108'] if not rx and ptt=='CM108' else [])
+        elif modem=='ardop':
+            self.assertEqual(args,[radios.ARDOP]+(['--ptt',self.serial] if serial else [])+
+                ['--nologfile','--hostcommands',f'ARQBW {bw}MAX',endpoint,'plug:coto_rx',
+                 'null' if rx else 'plug:coto_ardop_tx'])
+        elif modem=='mercury':
+            native=(folder/'mercury.ini').read_text()
+            self.assertEqual(args[-8:],['-p',endpoint,'-i','coto_rx','-k','left','-o',playback])
+            self.assertIn('tx_gain_db=-12',native)
+            self.assertIn('max_keydown_s=30',native)
+            self.assertIn('method=serial\ndevice='+self.serial+'\nline='+ptt.lower() if serial else 'method=none',native)
+        else:
+            for flag,value in [('--hf' if modem=='xara500' else '--fm',str(bw)),('--port',endpoint),
+                               ('--drive-db','-12'),('--capture','coto_rx'),('--playback',playback),
+                               ('--call',station.address(self.st)),('--ui-port',str(8600+num))]:
+                self.assertEqual(args[args.index(flag)+1],value)
+            self.assertNotIn('--registered',args)
+            self.assertEqual('--radio' in args,not rx)
+            self.assertEqual('--ptt' in args,not rx)
+            if not rx:self.assertEqual(args[-4:],['--ptt',ptt.lower()+(':'+self.serial if serial else ''),'--ptt-max-s','30'])
+        self.assertEqual(self.serial in native,serial)
+        self.assertEqual(alsa.count('ttable.0.0 0.251188643'),int(not rx and num in (5,8)))
+        block=station.radio_block(num,station.kinds(self.st)[num],self.st,{'slots':{str(num):p}})
+        self.assertIn(endpoint,block)
+        if modem!='direwolf':
+            mode={'narrow':'FM1200','wide':'FM9600'}.get(bw,'BW'+str(bw))
+            self.assertIn(f'ARQBW {bw}MAX' if modem=='ardop' else mode,block)
+            self.assertNotIn('TXDELAY',block)
+
+    def test_registered_and_direct_capture(self):
+        for modem,num,band,bw in [('xara500',1,'HF',500),('xarafm',4,'VHF','wide')]:
+            p=self.profile(modem,num,band,bw,'RTS',True)
+            for owner in ('','W1ABC',self.st['call']):
+                args=radios.command(p,False,dict(self.st,xara_registered_call=owner))
+                self.assertEqual('--registered' in args,owner==self.st['call'])
+                self.assertNotIn('dsnoop',radios.ALSA_CONFIG.read_text())
+
+    def test_modem_specific_limits(self):
+        for modem,port,bw in [('ardop',8,2300),('mercury',7,1000),('xara500',1,200)]:
+            with self.assertRaises(ValueError):radios.clean(self.profile(modem,port,'HF',bw,'RTS',True))
+        p=self.profile('mercury',7,'HF',2300,'DTR',True)
+        self.assertEqual(station.modem_drive(p,-20),-20)
+        with self.assertRaises(ValueError):station.modem_drive(p,-21)
+        with self.assertRaises(ValueError):radios.clean(dict(p,drive_db=-21))
+        self.assertEqual(station.modem_drive(dict(p,modem='xara500'),-30),-30)
+
+    def test_tune_centers_and_bench_eligibility(self):
+        import struct
+        rt=radios.radio_tests
+        for blocks,cycles in [(rt.PACKET_BLOCKS,17),(rt.BLOCKS,15)]:
+            pcm=struct.unpack('<480h',blocks[-12])
+            self.assertEqual(sum(a<=0<b for a,b in zip(pcm,pcm[1:])),cycles)
+        p=self.profile('direwolf',5,'HF',300,'RTS',True)
+        rt.validate(radios.clean(p),'tune')
+        for changes in [dict(rx_only=False),dict(ptt='VOX'),dict(ptt='CM108')]:
+            with self.assertRaises(ValueError):rt.validate(radios.clean(dict(p,**changes)),'tune')
+
+    def test_data_bridges(self):
+        self.assertEqual(radios.command(radios.DEFAULT),[])
+        for mode,fields,bridge in [('serial',dict(serial=self.serial,rate=19200),'FILE:'+self.serial+',rawer,b19200,echo=0'),
+                                   ('tcp',dict(host='192.0.2.1',port=9000),'TCP4:192.0.2.1:9000,connect-timeout=8')]:
+            args=radios.command(dict(mode=mode,name='KISS',rf_port=6,**fields),True,self.st)
+            self.assertEqual(args,['socat','TCP4-LISTEN:8310,bind=127.0.0.1,reuseaddr',bridge])
+        self.assertFalse(radios.ALSA_CONFIG.exists())
+
 class Station(unittest.TestCase):
     def setUp(self):
         self.root=Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -247,6 +361,33 @@ class Station(unittest.TestCase):
         self.assertNotIn('Spare TNC',self.saved[-1]['profiles'])
         self.assertEqual(self.saved[-1]['assigned']['6'],'FTX-1 VHF')
         self.assertFalse(self.pauses or self.restarts)
+
+    def test_inactive_pinned_profile_can_be_edited_offline(self):
+        name='Offline HF'
+        profile=radios.clean(dict(self.state['profiles']['FTX-1 HF'],name=name,rx_only=True,
+                                  audio='Missing',serial='/dev/serial/by-id/missing'))
+        self.state['profiles'][name]=profile
+        self.state['pins']={name:['saved-audio','saved-ptt']}
+        edited=dict(profile,model='Field radio')
+        with patch.object(radios,'identify',side_effect=OSError('unplugged')):
+            self.assertEqual(self.request('save',profile=edited,from_name=name),200)
+            self.state=self.saved[-1]
+            self.assertEqual(self.state['pins'][name],['saved-audio','saved-ptt'])
+            self.assertEqual(self.state['profiles'][name]['model'],'Field radio')
+            for change in (dict(audio='Other'),dict(serial='/dev/serial/by-path/other'),dict(rx_only=False)):
+                self.assertEqual(self.request('save',profile=dict(edited,**change),from_name=name),400)
+        with patch.object(radios,'inventory',return_value={'audio':[],'serial':[]}):
+            self.assertEqual(self.request('activate',name=name,replace=['FTX-1 HF']),400)
+        with patch.object(radios,'identify',return_value=['wrong','saved-ptt']):
+            with self.assertRaises(ValueError):radios.activate(self.state,name,['FTX-1 HF'])
+        self.assertEqual(len(self.saved),1)
+        self.assertFalse(self.restarts or self.pauses)
+
+    def test_serial_aliases_resolve_to_one_tty(self):
+        first=dict(mode='serial',rf_port=5,serial='/dev/serial/by-id/example')
+        second=dict(mode='serial',rf_port=6,serial='/dev/serial/by-path/example')
+        with patch.object(Path,'resolve',return_value=Path('/dev/ttyUSB0')):
+            self.assertTrue(radios.conflict(first,second))
 
     def test_shared_usb_alias_and_independent_ports(self):
         send=self.enterContext(patch.object(radios.radio_tests,'request_test'))

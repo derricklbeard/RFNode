@@ -503,8 +503,21 @@ def affected_ports(old,new,prior,updated):
 
 def safe(state,p):
     try:
-        return state.get('pins',{}).get(p['name'])==identify(p)
+        pins=state.get('pins',{})
+        own=pins.get(p['name'])
+        if not own or own!=identify(p):return False
+        # Recheck saved ownership at runtime, including aliases of a USB device.
+        return all(other==p['name'] or not any(pin in own for pin in pins.get(other,()))
+                   for other in state['enabled'])
     except (OSError,ValueError):return False
+
+def verify_test_device(profile):
+    # Test audio generation and socket waits can outlive a USB or profile change.
+    state=read_state()
+    name=profile['name']
+    if (name not in state['enabled'] or state['profiles'].get(name)!=profile
+            or not safe(state,profile)):
+        raise ValueError('Radio or USB interface changed. Check the selected radio.')
 
 def supervise():
     import multiprocessing as mp
@@ -601,6 +614,7 @@ def worker(num,name):
             missing=not safe(state,p)
             changed=modem_changed(previous,p)
             if missing:
+                if previous is not None:radio_tests.stop_tune()
                 stop()
                 child=None
                 rx_meter.put("offline")
@@ -681,7 +695,8 @@ def worker(num,name):
                 stage=report.with_suffix('.tmp')
                 stage.write_text(detail)
                 stage.replace(report)
-            radio_tests.wait_for_test(listener, p, child is not None and child.poll() is None and (not xara(p) or live_db is not None), state['station'])
+            radio_tests.wait_for_test(listener,p,running and (not xara(p) or live_db is not None),
+                                      state['station'],verify_test_device)
     finally:
         (RUN/f'port-{num}').unlink(missing_ok=True)
         radio_tests.stop_tune()

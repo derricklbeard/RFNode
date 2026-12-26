@@ -124,6 +124,12 @@ and retired ports get an empty message and a zero interval. Profile overrides
 remain saved. The beacon grid follows station identity even when the public
 map uses GPS coordinates.
 
+Workers check saved USB identities against other enabled profiles, including
+different serial aliases for the same device. Bench tests recheck the active
+profile and devices before opening the serial port, before taking control of
+the lines and before audio playback. If the worker detects a lost interface
+during Tune, it cancels Tune before stopping the modem.
+
 The supervisor and each worker reuse one migrated profile snapshot until the
 database metadata or Xara availability changes. USB identity checks still run
 on every active worker pass. Profile edits and recovery use independent state.

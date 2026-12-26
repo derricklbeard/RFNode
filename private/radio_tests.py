@@ -141,7 +141,7 @@ def stop_tune():
         runner.join(1)
         if runner.is_alive():raise ValueError('Check radio PTT immediately.')
 
-def start_tune(profile):
+def start_tune(profile,verify):
     global runner,target_db,played_db,contact_until
     if runner and runner.is_alive():raise ValueError('Tune already active.')
     target_db=station.drive_db(profile['drive_db'])
@@ -152,7 +152,7 @@ def start_tune(profile):
     def run():
         error=''
         try:
-            if not cancel.is_set():pulse(profile,None,True)
+            if not cancel.is_set():pulse(profile,None,verify,True)
         except Exception as exc:
             print('Tune failed:',exc,flush=True)
             error='Tune failed. Check radio PTT and USB audio.'
@@ -168,15 +168,21 @@ def start_tune(profile):
         stop_tune()
         raise
 
-def pulse(profile, audio,interactive=False):
+def pulse(profile,audio,verify,interactive=False):
     player=None
     line = termios.TIOCM_RTS if profile['ptt'] == 'RTS' else termios.TIOCM_DTR
     mask = array.array('i', [line])
     both = array.array('i', [termios.TIOCM_RTS | termios.TIOCM_DTR])
     status = array.array('i', [0])
+    verify(profile)
     fd = os.open(profile['serial'], os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+    owned=False
     try:
+        verify(profile)
+        if not os.path.samestat(os.fstat(fd),os.stat(profile['serial'])):
+            raise ValueError('Serial device changed before test.')
         fcntl.ioctl(fd, termios.TIOCEXCL)
+        owned=True
         settings = termios.tcgetattr(fd)
         settings[2] = (settings[2] & ~termios.CRTSCTS) | termios.HUPCL
         termios.tcsetattr(fd, termios.TCSANOW, settings)
@@ -194,6 +200,7 @@ def pulse(profile, audio,interactive=False):
         else:
             tone=interactive or station.is_arq(profile)
             time.sleep(.08 if tone else .3)
+            verify(profile)
             device = f"plughw:CARD={profile['audio']},DEV=0"
             cmd=['aplay','-q','-D',device]
             if tone:cmd+=['--fatal-errors','--buffer-time=80000','--period-time=10000']
@@ -215,10 +222,11 @@ def pulse(profile, audio,interactive=False):
                 time.sleep(.1)
     finally:
         try:
-            fcntl.ioctl(fd, termios.TIOCMBIC, both)
-            fcntl.ioctl(fd, termios.TIOCMGET, status)
-            if status[0] & line:
-                raise OSError('Check radio PTT immediately')
+            if owned:
+                fcntl.ioctl(fd, termios.TIOCMBIC, both)
+                fcntl.ioctl(fd, termios.TIOCMGET, status)
+                if status[0] & both[0]:
+                    raise OSError('Check radio PTT immediately')
         finally:
             os.close(fd)
             # Release and verify PTT before waiting on ALSA cleanup.
@@ -272,7 +280,7 @@ def listen():
     return listener
 
 
-def wait_for_test(listener, profile, running, st):
+def wait_for_test(listener, profile, running, st, verify):
     try:
         client, _ = listener.accept()
     except TimeoutError:
@@ -306,7 +314,7 @@ def wait_for_test(listener, profile, running, st):
                 raise ValueError('Radio unavailable or profile changed. Refresh the dashboard.')
             validate(profile, action)
             if action=='tune':
-                start_tune(profile)
+                start_tune(profile,verify)
                 try:client.sendall(b'ok')
                 except OSError:stop_tune()
                 return
@@ -323,7 +331,7 @@ def wait_for_test(listener, profile, running, st):
                     try:spectrum=packet_spectrum(audio)
                     except (OSError,ValueError,MemoryError) as exc:
                         print('Packet spectrum unavailable:',exc,flush=True)
-                pulse(profile, audio)
+                pulse(profile,audio,verify)
                 if spectrum:
                     now=time.monotonic()
                     dest=TUNE.with_name('tx-spectrum.json')

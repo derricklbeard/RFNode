@@ -248,6 +248,29 @@ class Station(unittest.TestCase):
         self.assertEqual(self.saved[-1]['assigned']['6'],'FTX-1 VHF')
         self.assertFalse(self.pauses or self.restarts)
 
+    def test_shared_usb_alias_and_independent_ports(self):
+        send=self.enterContext(patch.object(radios.radio_tests,'request_test'))
+        hf,vhf='FTX-1 HF','FTX-1 VHF'
+        p=self.state['profiles'][hf]
+        self.state['enabled']=[vhf]
+        pins=self.state['pins']={vhf:['audio6','serial6']}
+        with patch.object(radios,'identify',return_value=['audio5','serial6']):
+            with self.assertRaises(ValueError):radios.activate(self.state,hf,[])
+        self.assertEqual(self.state['enabled'],[vhf])
+        with patch.object(radios,'identify',return_value=['audio5','serial5']):
+            radios.activate(self.state,hf,[])
+            self.assertEqual(self.state['enabled'],[vhf,hf])
+            radios.verify_test_device(p)
+            pins[vhf]=['audio6','serial5']
+            with self.assertRaises(ValueError):radios.verify_test_device(p)
+            self.assertEqual(self.request('test',name=hf,test='ptt'),400)
+            send.assert_not_called()
+            self.state['enabled'].remove(vhf)
+            radios.verify_test_device(p)
+            self.state['enabled'].remove(hf)
+            with self.assertRaises(ValueError):radios.verify_test_device(p)
+        self.assertFalse(self.pauses or self.restarts or self.saved)
+
     def test_unrelated_profile_switch_keeps_bpq(self):
         current=self.state['profiles']['FTX-1 HF']
         replacement=dict(current,name='Spare',audio='Spare',serial='/dev/serial/by-id/spare')
@@ -336,6 +359,8 @@ class Tune(unittest.TestCase):
         self.player.kill.side_effect=lambda:self.events.append('kill')
         self.port=Mock()
         self.port.open.return_value=42
+        self.verify=Mock()
+        self.port.path.samestat.return_value=True
         self.port.close.side_effect=lambda fd:self.events.append('close')
         self.port.O_RDWR=self.port.O_NOCTTY=self.port.O_NONBLOCK=0
         self.port.write.side_effect=self.write
@@ -365,8 +390,30 @@ class Tune(unittest.TestCase):
         self.advance(.01)
         return len(block)
 
+    def test_changed_before_open(self):
+        self.verify.side_effect=ValueError('USB changed')
+        with self.assertRaises(ValueError):self.rt.pulse(self.profile,None,self.verify)
+        self.port.open.assert_not_called()
+
+    def test_reassigned_serial_and_failed_exclusive_leave_lines_alone(self):
+        self.port.path.samestat.return_value=False
+        with self.assertRaises(ValueError):self.rt.pulse(self.profile,None,self.verify)
+        self.port.path.samestat.return_value=True
+        self.rt.fcntl.ioctl=Mock(side_effect=OSError('exclusive failed'))
+        with self.assertRaises(OSError):self.rt.pulse(self.profile,None,self.verify)
+        self.rt.fcntl.ioctl.assert_called_once_with(42,13)
+        self.assertEqual(self.events,['close','close'])
+
+    def test_device_loss_before_playback_releases_dtr(self):
+        self.verify.side_effect=[None,None,ValueError('audio changed')]
+        with self.assertRaises(ValueError):
+            self.rt.pulse(dict(self.profile,ptt='DTR'),None,self.verify,True)
+        self.assertEqual(self.events,['clear','key','clear','close'])
+        self.assertEqual(self.mask,0)
+        self.rt.subprocess.Popen.assert_not_called()
+
     def test_lost_browser(self):
-        self.rt.pulse(self.profile,None,True)
+        self.rt.pulse(self.profile,None,self.verify,True)
         self.assertAlmostEqual(self.now,5,delta=.011)
         self.assertEqual(self.mask,0)
         self.assertEqual(self.events,['clear','key','clear','close','kill'])
@@ -377,7 +424,7 @@ class Tune(unittest.TestCase):
             self.rt.contact_until=self.now+5
             return self.write(fd,block)
         self.port.write.side_effect=connected
-        self.rt.pulse(self.profile,None,True)
+        self.rt.pulse(self.profile,None,self.verify,True)
         self.assertAlmostEqual(self.now,24.85,delta=.011)
         self.assertLess(self.now,25)
         self.assertEqual(self.mask,0)
@@ -392,16 +439,16 @@ class Tune(unittest.TestCase):
         for now,requested,expected in [(2,2,7),(6,4,7),(7,7,7)]:
             self.now=now
             client.recv.return_value=json.dumps([{},'contact',requested]).encode()
-            self.rt.wait_for_test(listener,self.profile,True,{})
+            self.rt.wait_for_test(listener,self.profile,True,{},self.verify)
             self.assertEqual(self.rt.contact_until,expected)
 
     def test_audio_error_and_cancellation(self):
         self.port.write.side_effect=BrokenPipeError()
-        with self.assertRaises(BrokenPipeError):self.rt.pulse(self.profile,None,True)
+        with self.assertRaises(BrokenPipeError):self.rt.pulse(self.profile,None,self.verify,True)
         self.assertEqual(self.mask,0)
         self.assertEqual(self.events[-3:],['clear','close','kill'])
         self.rt.cancel.set()
-        self.rt.pulse(self.profile,None,True)
+        self.rt.pulse(self.profile,None,self.verify,True)
         self.assertEqual(self.events.count('key'),1)
         self.assertEqual(self.mask,0)
 
@@ -410,7 +457,7 @@ class Tune(unittest.TestCase):
             self.rt.started.set()
             self.rt.cancel.wait(2)
         with patch.object(self.rt,'pulse',side_effect=pulse),patch.object(self.rt,'tune_status',side_effect=OSError):
-            with self.assertRaises(OSError):self.rt.start_tune(self.profile)
+            with self.assertRaises(OSError):self.rt.start_tune(self.profile,self.verify)
         self.assertTrue(self.rt.cancel.is_set())
         self.assertFalse(self.rt.runner.is_alive())
 
@@ -502,6 +549,12 @@ class ProfilePolling(unittest.TestCase):
         self.assertEqual((self.root/'interface').read_text(),'Network only')
 
     def test_worker_keeps_xara_running(self):
+        self.run_xara(False)
+
+    def test_worker_stops_tune_on_usb_loss_and_reconnects(self):
+        self.run_xara(True)
+
+    def run_xara(self,disconnect):
         import rx_meter
         # Feed the real worker loop a metadata edit, a live drive edit, then shutdown.
         name='Example Xara'
@@ -510,8 +563,10 @@ class ProfilePolling(unittest.TestCase):
         drive=copy.deepcopy(metadata)
         drive['profiles'][name]['drive_db']=-10
         self.replace(self.state)
-        states=iter([None,metadata,drive,dict(self.state,enabled=[])])
+        states=iter([None,metadata,drive]+([None,None] if disconnect else [])+[dict(self.state,enabled=[])])
+        running=[]
         def tick(*args):
+            running.append(args[2])
             state=next(states)
             if state is not None:self.replace(state)
         (self.root/'p1').mkdir()
@@ -521,6 +576,9 @@ class ProfilePolling(unittest.TestCase):
         self.enterContext(patch.object(radios.os,'setsid',create=True))
         self.enterContext(patch.object(radios.signal,'signal'))
         safe=self.enterContext(patch.object(radios,'safe',return_value=True))
+        if disconnect:safe.side_effect=[True,True,True,True,False,True]
+        events=[]
+        self.enterContext(patch.object(radios.radio_tests,'stop_tune',side_effect=lambda:events.append('release')))
         self.enterContext(patch.object(radios,'linked',return_value=True))
         self.enterContext(patch.object(radios.radio_tests,'listen'))
         self.enterContext(patch.object(radios.radio_tests,'wait_for_test',side_effect=tick))
@@ -528,9 +586,15 @@ class ProfilePolling(unittest.TestCase):
         process=self.enterContext(patch.object(radios.subprocess,'Popen'))
         process.return_value.poll.return_value=None
         process.return_value.pid=123
+        process.return_value.terminate.side_effect=lambda:events.append('stop')
         control=self.enterContext(patch.object(radios,'control_drive'))
         radios.worker(1,name)
         self.assertEqual(self.migrate.call_count,4)
+        if disconnect:
+            self.assertEqual(running,[True,True,True,True,False,True])
+            self.assertEqual(events,['release','stop','release','stop'])
+            self.assertEqual(process.call_count,2)
+            return
         self.assertEqual(safe.call_count,4)
         process.assert_called_once()
         self.assertEqual([c.args[0] for c in control.call_args_list],[-12,-10])

@@ -197,7 +197,7 @@ def rename_profile(state,old,new):
     if new in retired:retired.remove(new)
 
 def read_state():
-    state = json.loads(DB.read_text()) if DB.exists() else {'active':DEFAULT['name'],'profiles':{DEFAULT['name']:DEFAULT}}
+    state = json.loads(DB.read_text()) if DB.exists() else {'active':DEFAULT['name'],'profiles':{DEFAULT['name']:DEFAULT.copy()}}
     profiles = state['profiles']
     retired=set(state.get('retired_profile_names',[]))
     for name, (band, ptt) in PRESETS.items():
@@ -225,6 +225,29 @@ def read_state():
         if profile['mode']=='audio' and 'band' not in profile and profile['baud'] in (1200,300):
             profile['band']='HF' if profile['baud']==300 else 'VHF'
     return station.migrate(state)
+
+def profile_version():
+    # Saves replace the file. Also detect in-place edits and first-time setup.
+    try:
+        s=DB.stat()
+        version=(s.st_dev,s.st_ino,s.st_size,s.st_mtime_ns,s.st_ctime_ns)
+    except FileNotFoundError:
+        version=None
+    return version,os.access(XARA,os.X_OK)
+
+def profile_reader():
+    """One read-only snapshot per polling loop. Editors always use read_state()."""
+    version=state=None
+    def read():
+        nonlocal version,state
+        current=profile_version()
+        if current!=version:
+            fresh=read_state()
+            # If a save raced migration, retry once without caching the result.
+            if current!=profile_version():return read_state()
+            version,state=current,fresh
+        return state
+    return read
 
 # Service masks are station-wide port settings, independent of radio profiles.
 # LinBPQ reads only the public 32-byte projection, never the profile database.
@@ -474,6 +497,7 @@ def safe(state,p):
 
 def supervise():
     import multiprocessing as mp
+    profiles=profile_reader()
     pool={}
     backoff={}
     def halt(num):
@@ -501,7 +525,7 @@ def supervise():
                 station.ACK.touch()
                 while station.PAUSE.exists():time.sleep(.05)
                 station.ACK.unlink(missing_ok=True)
-            state=read_state()
+            state=profiles()
             wanted=by_port(state)
             for num,(child,name) in list(pool.items()):
                 if not child.is_alive() or wanted.get(num,{}).get('name')!=name:
@@ -530,6 +554,7 @@ def supervise():
 def worker(num,name):
     global ALSA_CONFIG,DRIVE_ACK,DRIVE_PATH
     os.setsid()
+    profiles=profile_reader()
     import rx_meter
     work=folder(num)
     use_test_port(num)
@@ -559,7 +584,7 @@ def worker(num,name):
     signal.signal(signal.SIGTERM,lambda *_: sys.exit(0))
     try:
         while True:
-            state=read_state()
+            state=profiles()
             p=state['profiles'].get(name)
             if name not in state['enabled'] or not p or p['rf_port']!=num:return
             missing=not safe(state,p)

@@ -90,6 +90,13 @@ files change. Those restarts can interrupt terminals even when a modem stays
 running. Changing radio hardware on a port with the same rendered configuration
 can replace just that worker. Drive-only Xara adjustments retain their live path.
 
+The supervisor and each worker reuse one migrated profile snapshot until the
+database metadata or Xara availability changes. USB identity checks still run
+on every active worker pass. Profile edits and recovery use independent state.
+To check the savings on a test Pi, compare profile database opens per process
+over 60 seconds with unchanged settings, then save an edit and verify that
+each running process reads the new file on its next pass.
+
 The relay refreshes station identity without closing listeners. Disabling public
 status leaves Telnet connections open. Disabling Telnet closes its own sessions.
 The existing publication controls and peer allowlist still apply.

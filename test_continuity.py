@@ -180,6 +180,93 @@ class Station(unittest.TestCase):
         for key,value in [('audio','Other'),('ptt','DTR'),('rx_only',False),('rx_channel','right')]:
             self.assertTrue(radios.modem_changed(p,dict(p,**{key:value})))
 
+class ProfilePolling(unittest.TestCase):
+    def setUp(self):
+        self.root=Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.db=self.root/'profiles.json'
+        self.enterContext(patch.multiple(radios,DB=self.db,RUN=self.root,XARA=str(self.root/'xara')))
+        self.state=fixture()
+        self.migrate=self.enterContext(patch.object(station,'migrate',wraps=station.migrate))
+
+    def replace(self,state):
+        tmp=self.root/'next'
+        tmp.write_text(json.dumps(state))
+        tmp.replace(self.db)
+
+    def test_unchanged_profiles_and_editor_isolation(self):
+        self.replace(self.state)
+        read=radios.profile_reader()
+        first=read()
+        for _ in range(100):self.assertIs(read(),first)
+        self.assertEqual(self.migrate.call_count,1)
+        editor=radios.read_state()
+        self.assertEqual(first,editor)
+        editor['enabled'].clear()
+        editor['profiles']['FTX-1 HF']['frequency']='7.123'
+        self.assertEqual(read()['enabled'],self.state['enabled'])
+        self.assertNotEqual(read()['profiles']['FTX-1 HF']['frequency'],'7.123')
+
+    def test_replacement_in_place_edit_and_invalid_state(self):
+        self.replace(self.state)
+        read=radios.profile_reader()
+        old=read()
+        stamp=self.db.stat().st_mtime_ns
+        self.state['profiles']['Example Xara']['drive_db']=-10
+        self.replace(self.state)
+        os.utime(self.db,ns=(stamp,stamp))
+        self.assertEqual(read()['profiles']['Example Xara']['drive_db'],-10)
+        self.assertEqual(old['profiles']['Example Xara']['drive_db'],-12)
+        self.state['enabled']=[]
+        self.db.write_text(json.dumps(self.state))
+        self.assertEqual(read()['enabled'],[])
+        self.db.write_text('{')
+        for _ in range(2):
+            with self.assertRaises(json.JSONDecodeError):read()
+        self.replace(dict(self.state,enabled=['Network only']))
+        with self.assertRaises(ValueError):read()
+        self.replace(self.state)
+        self.assertEqual(read(),radios.read_state())
+
+    def test_save_during_migration(self):
+        self.replace(self.state)
+        read=radios.profile_reader()
+        original=radios.read_state
+        def racing_save():
+            old=original()
+            if old['enabled']:self.replace(dict(self.state,enabled=[]))
+            return old
+        with patch.object(radios,'read_state',side_effect=racing_save):
+            self.assertEqual(read()['enabled'],[])
+        self.assertEqual(read()['enabled'],[])
+        self.assertEqual(read()['enabled'],[])
+        self.assertEqual(self.migrate.call_count,3)
+
+    def test_first_boot_legacy_and_xara_availability(self):
+        read=radios.profile_reader()
+        with patch.object(radios.os,'access',return_value=False) as access:
+            self.assertNotIn(radios.XPROFILE,read()['profiles'])
+            access.return_value=True
+            self.assertIn(radios.XPROFILE,read()['profiles'])
+            self.assertFalse(self.db.exists())
+            legacy={'active':'Network only','profiles':{'Network only':radios.DEFAULT},
+                    'retired_profile_names':[radios.XPROFILE,'FTX-1 HF']}
+            self.replace(legacy)
+            self.assertNotIn(radios.XPROFILE,read()['profiles'])
+            self.assertNotIn('FTX-1 HF',read()['profiles'])
+            self.assertEqual(read(),radios.read_state())
+            self.db.unlink()
+            self.assertIn('FTX-1 HF',read()['profiles'])
+
+    def test_supervisor_idle(self):
+        self.replace(dict(self.state,enabled=[]))
+        self.enterContext(patch.multiple(station,PAUSE=self.root/'pause',ACK=self.root/'ack'))
+        self.enterContext(patch.object(radios.signal,'signal'))
+        self.enterContext(patch('multiprocessing.get_context'))
+        self.enterContext(patch.object(radios.time,'sleep',side_effect=[None]*9+[SystemExit]))
+        with self.assertRaises(SystemExit):radios.supervise()
+        self.assertEqual(self.migrate.call_count,1)
+        self.assertEqual((self.root/'interface').read_text(),'Network only')
+
     def test_worker_keeps_xara_running(self):
         import rx_meter
         # Feed the real worker loop a metadata edit, a live drive edit, then shutdown.
@@ -188,24 +275,29 @@ class Station(unittest.TestCase):
         metadata['profiles'][name]['frequency']='7.1'
         drive=copy.deepcopy(metadata)
         drive['profiles'][name]['drive_db']=-10
-        states=[self.state,metadata,drive,dict(self.state,enabled=[])]
+        self.replace(self.state)
+        states=iter([None,metadata,drive,dict(self.state,enabled=[])])
+        def tick(*args):
+            state=next(states)
+            if state is not None:self.replace(state)
         (self.root/'p1').mkdir()
         self.enterContext(patch.multiple(radios,RUN=self.root,DRIVE_ACK=None,DRIVE_PATH=None,ALSA_CONFIG=None))
         self.enterContext(patch.multiple(radios.radio_tests,TUNE=None,SOCKET=None))
         self.enterContext(patch.object(rx_meter,'OUT',None))
         self.enterContext(patch.object(radios.os,'setsid',create=True))
         self.enterContext(patch.object(radios.signal,'signal'))
-        self.enterContext(patch.object(radios,'read_state',side_effect=states))
-        self.enterContext(patch.object(radios,'safe',return_value=True))
+        safe=self.enterContext(patch.object(radios,'safe',return_value=True))
         self.enterContext(patch.object(radios,'linked',return_value=True))
         self.enterContext(patch.object(radios.radio_tests,'listen'))
-        self.enterContext(patch.object(radios.radio_tests,'wait_for_test'))
+        self.enterContext(patch.object(radios.radio_tests,'wait_for_test',side_effect=tick))
         self.enterContext(patch.object(rx_meter,'Monitor'))
         process=self.enterContext(patch.object(radios.subprocess,'Popen'))
         process.return_value.poll.return_value=None
         process.return_value.pid=123
         control=self.enterContext(patch.object(radios,'control_drive'))
         radios.worker(1,name)
+        self.assertEqual(self.migrate.call_count,4)
+        self.assertEqual(safe.call_count,4)
         process.assert_called_once()
         self.assertEqual([c.args[0] for c in control.call_args_list],[-12,-10])
         process.return_value.terminate.assert_called_once()

@@ -31,7 +31,14 @@ class Demand(unittest.TestCase):
         self.root=Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(patch.object(rx,'OUT',self.root/'rx.json'))
         rx.put('starting')
-        self.put=self.enterContext(patch.object(rx,'put',wraps=rx.put))
+        # Count completed writes. Mock(wraps=...) increments before the atomic
+        # replacement, so another thread could still read the starting snapshot.
+        self.put=Mock()
+        write=rx.put
+        def publish(*args,**kwargs):
+            write(*args,**kwargs)
+            self.put(*args,**kwargs)
+        self.enterContext(patch.object(rx,'put',publish))
         self.modem=Mock()
         self.modem.poll.return_value=None
         self.processes=[]

@@ -107,7 +107,7 @@ class Counters:
    if lib.nft_run_cmd_from_buffer(ctx,b'list counters table inet coto_meter\n'):raise OSError('meter missing')
    parsed=json.loads(lib.nft_ctx_get_output_buffer(ctx))
    values={c['name']:c['bytes'] for r in parsed['nftables'] if (c:=r.get('counter'))}
-   if 'wan_rx' not in values:raise ValueError('counter data unavailable')
+   if 'wan_rx' not in values or 'wan_tx' not in values:raise ValueError('counter data unavailable')
    return values
   finally:lib.nft_ctx_free(ctx)
 
@@ -122,6 +122,41 @@ def cycle(now,day):
 
 def history(now):
  return dict(since=now,days={},recent={})
+
+def changes(previous,current):
+ # After a reset, count the bytes already seen since zero. A new counter
+ # has no baseline, so do not charge its entire lifetime total.
+ delta={}
+ for key,value in current.items():
+  old=previous.get(key,value)
+  delta[key]=value-old if value>=old else value
+ return delta
+
+def persist(h,boot,when,cell,current):
+ # Replace the baseline and its matching totals together. No SSID or peer data.
+ values={k:v for k,v in current.items() if k.startswith('wan_')}
+ atomic(STORE,dict(h,cursor=dict(boot=boot,stamp=when,cell=cell,values=values)))
+
+def record(h,start,end,delta,cell):
+ rx,tx=delta['wan_rx'],delta['wan_tx']
+ apps={name:delta.get(f'wan_{i}_rx',0)+delta.get(f'wan_{i}_tx',0) for i,name in enumerate(UNITS)} if cell else {}
+ # Split a sample crossing local midnight in proportion to elapsed time.
+ # Keep integer remainders in the new day so byte totals are conserved.
+ midnight=dt.datetime.fromtimestamp(end).replace(hour=0,minute=0,second=0,microsecond=0).timestamp()
+ if start<midnight<=end:
+  fraction=(midnight-start)/(end-start)
+  old_rx,old_tx=round(rx*fraction),round(tx*fraction)
+  old_apps={k:round(v*fraction) for k,v in apps.items()}
+  account(h,midnight-1,old_rx,old_tx,cell,old_apps)
+  rx-=old_rx
+  tx-=old_tx
+  apps={k:v-old_apps[k] for k,v in apps.items()}
+ account(h,end,rx,tx,cell,apps)
+
+def resume(h,boot,now,cell,current):
+ cursor=h.pop('cursor',None)
+ if not cursor or cursor['boot']!=boot or cursor['stamp']>now:return
+ record(h,cursor['stamp'],now,changes(cursor['values'],current),cell or cursor['cell'])
 
 def account(h,when,rx,tx,metered,by_app):
  day=dt.date.fromtimestamp(when)
@@ -175,6 +210,7 @@ def run():
  ssid,local=network()
  units=groups()
  settings=config()
+ boot=P('/proc/sys/kernel/random/boot_id').read_text().strip()
  try:
   if sp.run(['nft','list','table','inet','coto_meter'],stdout=sp.DEVNULL,stderr=sp.DEVNULL).returncode:raise OSError()
   previous=counters.read()
@@ -182,6 +218,9 @@ def run():
  except (OSError,ValueError):
   install(rules(local,units,True))
   previous=counters.read()
+  if h:h.pop('cursor',None)
+ sampled=time.time()
+ cell=bool(ssid and ssid in settings['ssids'])
  last=time.monotonic()
  checkpoint=last
  recheck=last+60
@@ -211,25 +250,26 @@ def run():
      next_units,next_local=units,local
    current=counters.read()
    elapsed=max(.1,mono-last)
-   delta={k:max(0,n-previous.get(k,n)) for k,n in current.items()}
-   previous=current
+   delta=changes(previous,current)
    last=mono
    current_config=config()
    switched=ssid!=next_name
-   metered=bool(ssid and ssid in settings['ssids'])
-   if switched and next_name in current_config['ssids']:metered=True
+   next_cell=bool(next_name and next_name in current_config['ssids'])
+   metered=cell or (switched and next_cell)
    rx,tx=delta['wan_rx'],delta['wan_tx']
    if clock:
-    apps={UNITS[i]:delta[f'wan_{i}_rx']+delta[f'wan_{i}_tx'] for i in units}
-    account(h,now,rx,tx,metered,apps)
+    if 'cursor' in h:resume(h,boot,sampled,cell,previous)
+    record(h,max(sampled,h['since']),now,delta,metered)
     dirty=True
-    if mono-checkpoint>=BUCKET or switched or current_config!=settings or not STORE.exists():
-     atomic(STORE,h)
-     checkpoint=mono
-     dirty=False
+   previous=current
+   sampled=now
+   cell=next_cell
+   if clock and (mono-checkpoint>=BUCKET or switched or current_config!=settings or not STORE.exists()):
+    persist(h,boot,sampled,cell,current)
+    checkpoint=mono
+    dirty=False
    settings=current_config
    ssid,local,units,stamp=next_name,next_local,next_units,change
-   cell=bool(ssid and ssid in settings['ssids'])
    low=settings['mode']=='on' or (settings['mode']=='auto' and cell)
    summary=dict(stamp=int(now),metered=cell,low=low,ready=clock,rx=round(rx*8/elapsed),tx=round(tx*8/elapsed),limit=settings['limit'],warn=settings['warn'])
    if clock:summary.update(totals(h,now,settings))
@@ -237,7 +277,7 @@ def run():
    atomic(PUBLIC/'rates.json',dict(stamp=int(now),rates=service_rates(delta,elapsed,units)),0o644)
    atomic(PUBLIC/'wifi.json',dict(stamp=int(now),ssid=ssid),0o640)
  finally:
-  if h and dirty:atomic(STORE,h)
+  if h and dirty:persist(h,boot,sampled,cell,previous)
 
 if __name__=='__main__':run()
 

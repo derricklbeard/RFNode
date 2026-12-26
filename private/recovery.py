@@ -158,7 +158,13 @@ def read(raw,keep_password=False):
     if not keep_password:validate_login(data)
     validate_devices(data)
     if USAGE in data:meter.validated(document(data[USAGE]))
-    if HISTORY in data:validate_history(document(data[HISTORY]))
+    if HISTORY in data:
+        history=document(data[HISTORY])
+        validate_history(history)
+        # Kernel counters belong to the source boot, never to the restored node.
+        if 'cursor' in history:
+            history.pop('cursor')
+            data[HISTORY]=json.dumps(history,allow_nan=False).encode()
     state=document(data[RADIO])
     validate_profiles(state)
     validate_accounts(data[BPQ])

@@ -134,6 +134,32 @@ def main(node,peer,pid):
     link('wg0',PHONE,('198.51.100.1','198.51.100.2'))
     link('wg44',REMOTE)
     link('other0',OTHER)
+    # Count only the outer Internet path. Tunnel payload and LAN traffic
+    # must not be charged again, even during a meter or firewall reload.
+    from private import meter
+    local={4:'192.168.0.0/16, 172.16.0.0/12',6:'fe80::/10, ff00::/8, ::/128'}
+    def load_meter(first):
+        subprocess.run(['nft','-f','-'],input=meter.rules(local,{},first).encode(),check=True)
+    load_meter(True)
+    reader=meter.Counters()
+    def check_bytes(rx,tx):
+        data=reader.read()
+        if (data['wan_rx'],data['wan_tx'])!=(rx,tx):
+            raise AssertionError('Unexpected metered byte totals')
+    probe(LAN,4449,True,UDP,outbound=True)
+    probe(REMOTE,4450,True,UDP,outbound=True)
+    probe(PHONE,443,True)
+    check_bytes(0,0)
+    pair=('198.51.101.1','198.51.101.2')
+    ip('addr','add',pair[0]+'/24','dev','wlan0')
+    select(peer)
+    ip('addr','add',pair[1]+'/24','dev','wlan0p')
+    select(node)
+    probe(pair,4452,True,UDP,outbound=True)
+    check_bytes(30,32)  # IPv4 + UDP headers plus the two- and four-byte payloads
+    load_meter(False)
+    run('nft','-f',RULES)
+    check_bytes(30,32)
     for port in (22,443):
         for pair in (LAN,PHONE):probe(pair,port,True)
         for pair in (CELL,AP,OTHER,V6,(LAN[0],CELL[1]),(AP[0],LAN[1]),(PHONE[0],'198.51.100.2')):

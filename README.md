@@ -84,7 +84,20 @@ adapter**, Python 3.12+, iproute2, nftables, network namespaces and veth support
 Run `python3 -B test_guard.py` as root inside that VM. The test refuses a
 connected host and uses two new network namespaces with fake interfaces.
 It tests kernel packet delivery and filtering, without starting COTO services
-or using station credentials.
+or using station credentials. Include private/meter.py and private/ip-services
+alongside private/guard.nft to test uplink byte counts across rule reloads.
+
+## Cellular accounting
+
+The five-minute history checkpoint includes WAN counter baselines for the
+current boot. A meter restart can recover bytes recorded while it was down
+if the kernel counters survived. Reboots and backup restores discard the
+old baseline. A lower counter indicates a reset. Bytes lost before a reset
+cannot be reconstructed. An interval spanning a network switch counts as
+metered if either endpoint is metered. Usage across midnight is apportioned
+by elapsed time. Per-service estimates never add to the uplink total.
+
+Run python3 -B test_meter.py for offline accounting and billing tests.
 
 ## Station changes and session continuity
 

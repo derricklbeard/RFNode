@@ -188,7 +188,10 @@ class Recovery(unittest.TestCase):
         self.assertEqual((self.root/USERS).read_bytes(),self.current)
 
     def test_full_restore(self):
+        history=json.loads(self.files[r.HISTORY])
+        self.files[r.HISTORY]=encode(dict(history,cursor={'boot':'previous'}))
         r.recover(archive(self.files),self.root,'restore')
+        self.assertEqual(json.loads((self.root/r.HISTORY).read_bytes()),history)
         self.assertEqual((self.root/USERS).read_bytes(),self.login)
         self.assertFalse((self.root/STARTER).exists())
 

@@ -14,6 +14,9 @@ install -d -o coto-bpq -g coto-bpq -m 0750 /var/lib/linbpq /var/lib/linbpq/HTML
 if [ ! -e /var/lib/linbpq/bpq32.cfg ]; then
  install -o coto-bpq -g coto-bpq -m 0640 bpq32.cfg /var/lib/linbpq/
 fi
+if [ ! -e /var/lib/linbpq/UIUtil.cfg ]; then
+ install -o coto-bpq -g coto-bpq -m 0640 /opt/coto/UIUtil.cfg /var/lib/linbpq/
+fi
 python3 -m zipfile -e html.zip /var/lib/linbpq/HTML
 install -d -m 0750 -g www-data /etc/coto-web
 if [ ! -s /etc/coto-web/users ]; then

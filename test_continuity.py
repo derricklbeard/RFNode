@@ -157,6 +157,48 @@ class Station(unittest.TestCase):
         self.assertEqual(self.restarts,['stop','start'])
         self.assertIn('Interval = 30;', (self.root/'UIUtil.cfg').read_text())
 
+    def test_fresh_beacons(self):
+        state=json.loads((SRC/'profiles.json').read_bytes())
+        raw=station.initial_ui(state)
+        self.assertEqual(raw.count(b'Interval = 0;'),8)
+        self.assertEqual(station.render_ui(raw,station.settings(state)),raw)
+        with self.assertRaises(ValueError):station.initial_ui(self.state)
+        state['profiles']['FTX-1 HF']['beacon_enabled']='yes'
+        with self.assertRaises(ValueError):station.initial_ui(state)
+
+    def test_retired_and_duplicate_beacon_slots(self):
+        data=station.settings(self.state)
+        tail=b'  Other :\n  {\n    Value = 1;\n  };\n};\n'
+        raw=station.render_ui(None,data).replace(b'    Port5',b'\tPort5')
+        old=b'    Port9 :\n    {\n      Interval = 5;\n      Message = "retired";\n    };\n'
+        raw=raw.replace(b'  };\n};\n',old+b'  };\n'+tail)
+        clean=station.render_ui(raw.replace(b'\n',b'\r\n'),data)
+        self.assertTrue(clean.endswith(tail.replace(b'\n',b'\r\n')))
+        self.assertEqual(clean.count(b'Port5 :'),1)
+        self.assertEqual(clean.count(b'Interval = 0;'),9)
+        self.assertNotIn(b'retired',clean)
+        self.assertEqual(station.render_ui(clean,data),clean)
+        for bad in (old+old,old.replace(b'Port9',b'Port09')):
+            with self.assertRaises(ValueError):station.render_ui(raw.replace(old,bad),data)
+
+    def test_beacon_reload_and_disable(self):
+        p=self.state['profiles']['FTX-1 HF']
+        p.update(rx_only=False,beacon_enabled='yes',beacon_override='Field {grid}')
+        self.st.update(grid='FN31pr',map_source='gps',latitude='41.234',longitude='-72.345')
+        path=self.root/'UIUtil.cfg'
+        for _ in range(2):telnet_users.reconcile(station.settings(self.state))
+        self.assertEqual(self.restarts,['stop','start'])
+        self.assertIn('Field FN31pr',path.read_text())
+        self.assertNotIn('41.234',path.read_text())
+        for field in ('rx_only','setup'):
+            data=station.settings(self.state)
+            data['slots']['5'][field]=True
+            self.assertNotIn(b'Field',station.render_ui(None,data))
+        self.state['enabled'].remove('FTX-1 HF')
+        telnet_users.reconcile(station.settings(self.state))
+        self.assertEqual(path.read_text().count('Interval = 0;'),8)
+        self.assertEqual(p['beacon_override'],'Field {grid}')
+
     def test_explicit_restart_is_preserved(self):
         self.assertEqual(self.request('restart',name='FTX-1 HF'),200)
         self.assertEqual(self.pauses,[[5]])

@@ -98,31 +98,50 @@ def beacon(p):
     if b['beacon_override']:b['beacon_override']=message(b['beacon_override'])
     return b
 
-def schedule(data):
-    st=identity(data['station'])
-    p=data['port']
+def schedule(st,p):
     b=beacon(p)
     active=not is_arq(p) and p['mode']!='off' and not p.get('rx_only') and not p.get('setup') and b['beacon_enabled']=='yes'
+    if not active:
+        return dict(UIDEST='BEACON',FileName='',Message='',Digis='',Interval=0,SendFromFile=0)
     return dict(UIDEST=b['beacon_to'],FileName='',Message=expand(st,b['beacon_override'] or st['beacon_message']).replace('\n','\r\n'),
-                Digis=b['beacon_path'],Interval=b['beacon_minutes'] if active else 0,SendFromFile=0)
+                Digis=b['beacon_path'],Interval=b['beacon_minutes'],SendFromFile=0)
+
+def initial_ui(state):
+    if state['active']!='Network only' or state['enabled'] or any(
+            p.get('beacon_enabled','no')!='no' for p in state['profiles'].values()):
+        raise ValueError('A fresh image must have all radios and beacons disabled.')
+    return render_ui(None,settings(state))
 
 def render_ui(raw,data):
     # UIUtil indexes by slot. Permanent ports are generated in numerical order.
     text=raw.decode('latin1') if raw else 'main : \n{\n  UIUtil : \n  {\n  };\n};\n'
-    for n in range(1,len(data['station'].get('extra_ports',[]))+7):
-        p=data.get('slots',{}).get(str(n),{'mode':'off'})
-        payload=schedule(dict(data,port=p))
-        if not payload['Interval']:
-            payload.update(Message='',UIDEST='BEACON',Digis='')
-        block=''.join('      '+k+' = '+json.dumps(v)+';\n' for k,v in payload.items())
-        rx=r'(?ms)(^ *Port'+str(n)+r'\s*:\s*\{\r?\n).*?(^ *\};)'
-        text,count=re.subn(rx,lambda m:m[1]+block+m[2],text)
-        if count>1:raise ValueError('Duplicate beacon slot.')
-        if not count:
-            pos=text.rfind('  };')
-            if pos<0:raise ValueError('Check UIUtil.cfg.')
-            text=text[:pos]+f'    Port{n} : \n    {{\n'+block+'    };\n'+text[pos:]
-    return text.encode('latin1')
+    st=identity(data['station'])
+    ports=kinds(st)
+    groups=list(re.finditer(r'(?ms)^([ \t]*)UIUtil\s*:\s*\{[ \t]*\r?\n(.*?)^\1\};',text))
+    if len(groups)!=1:raise ValueError('Check UIUtil.cfg.')
+    group=groups[0]
+    body=group[2]
+    nl='\r\n' if '\r\n' in group[0] else '\n'
+    seen=set()
+    def block(n,indent):
+        # Existing slots outside this station's RF layout must also be disarmed.
+        p=data.get('slots',{}).get(str(n)) if n in ports else None
+        payload=schedule(st,p or {'mode':'off'})
+        return ''.join(f'{indent}  {k} = {json.dumps(v)};{nl}' for k,v in payload.items())
+    def replace(m):
+        n=int(m[3])
+        if n in seen:raise ValueError('Duplicate beacon slot.')
+        seen.add(n)
+        return m[1]+block(n,m[2])+m[4]
+    rx=r'(?ms)^(([ \t]*)Port([1-9][0-9]*)\s*:\s*\{[ \t]*\r?\n).*?(^[ \t]*\};)'
+    updated=re.sub(rx,replace,body)
+    if len(seen)!=len(re.findall(r'(?m)^[ \t]*Port[0-9]+\b',body)):
+        raise ValueError('Check beacon slot format in UIUtil.cfg.')
+    indent=group[1]+'  '
+    for n in range(1,7+len(st['extra_ports'])):
+        if n not in seen:
+            updated+=f'{indent}Port{n} : {nl}{indent}{{{nl}'+block(n,indent)+indent+'};'+nl
+    return (text[:group.start(2)]+updated+text[group.end(2):]).encode('latin1')
 
 def number(value,low,high,step=1):
     if not re.fullmatch(r'[0-9]{1,4}',str(value)) or not low<=int(value)<=high or int(value)%step:

@@ -112,6 +112,12 @@ files change. Those restarts can interrupt terminals even when a modem stays
 running. Changing radio hardware on a port with the same rendered configuration
 can replace just that worker. Drive-only Xara adjustments retain their live path.
 
+Fresh installs start with every beacon off. Setup keeps an existing UIUtil.cfg.
+When station settings are applied, disabled, receive-only, unconfigured, ARQ
+and retired ports get an empty message and a zero interval. Profile overrides
+remain saved. The beacon grid follows station identity even when the public
+map uses GPS coordinates.
+
 The supervisor and each worker reuse one migrated profile snapshot until the
 database metadata or Xara availability changes. USB identity checks still run
 on every active worker pass. Profile edits and recovery use independent state.

@@ -159,6 +159,12 @@ class Recovery(unittest.TestCase):
     def snapshot(self):
         return {p.relative_to(self.root):p.read_bytes() for p in self.root.rglob('*') if p.is_file()}
 
+    def test_restore_disarms_retired_beacon(self):
+        ui=self.root/'var/lib/linbpq/UIUtil.cfg'
+        ui.write_bytes(b'main :\n{\n  UIUtil :\n  {\n    Port9 :\n    {\n      Interval = 5;\n    };\n  };\n};\n')
+        r.recover(archive(self.files),self.root,'restore',True)
+        self.assertEqual(ui.read_bytes().count(b'Interval = 0;'),9)
+
     def test_selective_restore(self):
         self.files[STARTER]=b'FakeBackup1234\n'
         before={n:(self.root/n).stat().st_ino for n in r.CREDENTIALS}

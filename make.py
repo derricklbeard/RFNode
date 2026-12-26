@@ -9,7 +9,9 @@ if not __debug__:raise RuntimeError('Image checks require assertions')
 def sha(p):
  with open(p,'rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
 assert sha('work/raw.img')=='98cc906a3119b9edb3a4ac8d996ceb727a8e4bbfffcf6860f43bd573ca3c992b'
-import io,themes
+import io,json,themes
+sys.path.insert(0,'work/private')
+import station
 build=P('work/BUILD').read_text().strip()
 if not build.isascii() or not build.isdecimal() or not int(build):raise ValueError('Invalid build')
 themes.write_bpq()
@@ -20,6 +22,7 @@ for name in ['build.py','probe.py','station.ini','direwolf.conf.sample','wg44.co
 for n in ['screen.py','portal.py','linkhealth.py','link-logging.sh','starting.raw','failed.raw']:shutil.copy('work/'+n,r)
 shutil.copy('work/bpq',r/'pilinbpq64')
 shutil.copy('work/private/bpq32.cfg',r/'bpq32.cfg')
+(r/'UIUtil.cfg').write_bytes(station.initial_ui(json.loads(P('work/private/profiles.json').read_bytes())))
 (r/'BUILD').write_bytes((build+'\n').encode())
 with tarfile.open(r/'private.tgz','w:gz') as private:
  for file in P('work/private').iterdir():

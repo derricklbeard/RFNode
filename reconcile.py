@@ -89,6 +89,10 @@ assert b'link-events' in dash and b'15 minutes of stable Wi-Fi' in dash and b'no
 for n in ['portal.py','linkhealth.py','link-logging.sh']:assert files[n]==P('work',n).read_bytes()
 for n in ['status.py','nginx.conf','safari-nginx.conf']:assert files[n]==P('work/private',n).read_bytes()
 fresh=json.loads(inner['profiles.json'])
+sys.path.insert(0,'work/private')
+import station
+assert outer['UIUtil.cfg']==station.initial_ui(fresh)
+assert station.render_ui(outer['UIUtil.cfg'],station.settings(fresh))==outer['UIUtil.cfg']
 assert fresh['station']['latitude']==fresh['station']['longitude']==''
 assert fresh['station']['map_source']=='grid' and b'LOCATOR=DM13en' in inner['bpq32.cfg']
 assert b'Use My Location' in dash and b'map_precision' in dash
@@ -104,8 +108,6 @@ if not live_requested:
  sys.exit()
 pi('sh -n',b'\n'.join(v for n,v in files.items() if n.endswith('.sh')))
 live={line.split()[1]:line.split()[0] for line in pi('sudo sha256sum '+' '.join(paths.values())).decode().splitlines()}
-sys.path.insert(0,'work/private')
-import station
 diff=[n for n,p in paths.items() if live.get(p)!=hashlib.sha256(files[n]).hexdigest()]
 print('Runtime differences',diff)
 profile_bytes=pi('sudo cat /var/lib/coto-profiles/profiles.json')
@@ -116,9 +118,6 @@ assert dash.count(b'id="coto-theme"')==1 and b'id="coto-theme"' in dash.split(b'
 assert state['station']['sysop']==''
 assert pi("sudo grep -E '^  (BBSName|SYSOPCall) =' /var/lib/linbpq/linmail.cfg").count(b'K6SPX')==2
 assert b'ApplNum = 2;' in pi("sudo grep ApplNum /var/lib/linbpq/chatconfig.cfg")
-fresh=json.loads(inner['profiles.json'])
-assert station.schedule(station.settings(fresh))['Interval']==0
-assert all(p.get('beacon_enabled','no')=='no' for p in fresh['profiles'].values())
 ui=pi('sudo cat /var/lib/linbpq/UIUtil.cfg')
 assert station.render_ui(ui,station.settings(state))==ui
 assert state['active'] in state['profiles']

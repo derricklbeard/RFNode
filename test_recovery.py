@@ -214,6 +214,28 @@ class BrowserAccess(unittest.TestCase):
                 entry=(self.handshake(client)+' 1;').encode()
                 self.assertEqual(entry in self.allow.read_bytes().splitlines(),label=='laptop')
 
+    def test_logout(self):
+        from unittest.mock import Mock
+        for action,status in [('logout',204),('password',403),('',403)]:
+            h=object.__new__(r.login.Handler)
+            h.path='/logout'
+            h.headers={'X-COTO-Action':action}
+            h.send_response=Mock()
+            h.send_header=Mock()
+            h.end_headers=Mock()
+            h.wfile=io.BytesIO()
+            h.do_POST()
+            h.send_response.assert_called_once_with(status)
+            if status==204:h.send_header.assert_any_call('Clear-Site-Data','"cookies", "cache"')
+        for page in themes.pages:
+            self.assertIn('/session.js',themes.render(SRC/page))
+        for name in ('nginx.conf','safari-nginx.conf'):
+            cfg=(SRC/name).read_text(encoding='utf8')
+            route=cfg.split('location = /logout {')[1].split('}')[0]
+            self.assertIn('proxy_set_header Authorization "";',route)
+            self.assertIn('proxy_set_header Cookie "";',route)
+            self.assertIn('proxy_pass http://unix:/run/coto-password.sock:/logout;',route)
+
     def test_launchers_and_auth_boundaries(self):
         page=themes.render(SRC/'dashboard.html').split('id="console-heading"')[1].split('id="account"')[0]
         links=re.findall(r'<a href="([^"]+)" target="_blank" rel="noopener">',page)
@@ -233,6 +255,18 @@ class BrowserAccess(unittest.TestCase):
         self.assertIn('if ($authorized_device = 0) { return 403; }',cfg)
         self.assertIn('location ^~ /enroll/ { return 404; }',cfg)
 
+class UnitSnapshot(unittest.TestCase):
+    def test_snapshot(self):
+        rows=[]
+        for job in r.JOBS:
+            unit=job if '.' in job else job+'.service'
+            state='active' if job in ('coto-web','coto-password.socket','coto-password.service') else 'inactive'
+            rows.append(f'Id={unit}\nLoadState=loaded\nActiveState={state}')
+        with patch.object(subprocess,'check_output',return_value='\n\n'.join(rows)) as show:
+            self.assertEqual(r.active_jobs(),['coto-password.socket','coto-web'])
+            show.return_value=rows[0]
+            with self.assertRaises(ValueError):r.active_jobs()
+
 class Recovery(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -246,6 +280,7 @@ class Recovery(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root=root=Path(temp.name)
         self.commands=[]
+        self.enterContext(patch.object(r,'active_jobs',return_value=['coto-web','coto-password.socket']))
         def fake_run(*args):
             self.commands.append(args)
             if args[0]=='nginx' and '-p' in args:
@@ -412,6 +447,43 @@ class Recovery(unittest.TestCase):
         r.run.side_effect=subprocess.CalledProcessError(1,'nginx')
         self.reject(archive(self.files))
         self.assertEqual(r.run.call_args.args[0],'nginx')
+
+    def test_partial_stop(self):
+        before=self.snapshot()
+        for fail_start in (False,True):
+            def fail(*args):
+                self.commands.append(args)
+                if args[:2]==('systemctl','stop'):raise OSError('partial stop')
+                if fail_start and args[:2]==('systemctl','start'):raise OSError('restart')
+            r.run.side_effect=fail
+            with self.assertRaisesRegex(OSError,'partial stop') as error:
+                r.recover(archive(self.files),self.root,'restore')
+            self.assertEqual(self.commands[-1],('systemctl','start','coto-web','coto-password.socket'))
+            self.assertEqual(bool(getattr(error.exception,'__notes__',[])),fail_start)
+            self.assertEqual(before,self.snapshot())
+
+    def test_tunnel_failure_rolls_back(self):
+        before=self.snapshot()
+        def fail(*args):
+            self.commands.append(args)
+            if args[:2]==('systemctl','enable'):raise OSError('tunnel failed')
+        r.run.side_effect=fail
+        with self.assertRaisesRegex(OSError,'tunnel failed'):
+            r.recover(archive(self.files),self.root,'restore',True)
+        self.assertEqual(self.commands[-3],('systemctl','disable','--now','wg-quick@wg44'))
+        self.assertEqual(before,{k:v for k,v in self.snapshot().items() if 'backups' not in k.parts})
+
+    def test_restart_failure_rolls_back(self):
+        before=self.snapshot()
+        def fail(*args):
+            self.commands.append(args)
+            if args[:2]==('systemctl','start') and 'linbpq' in args:raise OSError('start failed')
+        r.run.side_effect=fail
+        with self.assertRaisesRegex(OSError,'start failed'):
+            r.recover(archive(self.files),self.root,'restore')
+        self.assertEqual(self.commands[-2][:2],('systemctl','stop'))
+        self.assertEqual(self.commands[-1],('systemctl','start','coto-web','coto-password.socket'))
+        self.assertEqual(before,{k:v for k,v in self.snapshot().items() if 'backups' not in k.parts})
 
     def test_backup_failure_restarts_without_writing(self):
         before=self.snapshot()

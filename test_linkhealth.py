@@ -13,6 +13,8 @@ from unittest.mock import patch,Mock
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import linkhealth as link
 import portal
+from coto import build,packages
+import runtime_manifest as manifest
 
 WIFI=dict(dst='default',dev='wlan0',flags=[])
 WG=dict(dst='default',dev='wg44',table='44077',flags=[])
@@ -21,6 +23,70 @@ REBOOT=('systemctl','--no-block','reboot')
 RESTART=('systemctl','--no-block','restart','NetworkManager.service')
 
 class PackageSetup(unittest.TestCase):
+    def test_base_retry(self):
+        root=Path(self.enterContext(tempfile.TemporaryDirectory()))
+        target=root/'opt'/'bench1'
+        for name in ('pilinbpq64','probe.py','bpq32.cfg'):(root/name).write_bytes(name.encode())
+        installed=False
+        def read(*args):
+            return 'install ok installed' if installed and args[0]=='dpkg-query' else ''
+        def simulate(*args):
+            nonlocal installed
+            if 'install' in args and '--simulate' not in args and not installed:
+                installed=True
+                raise OSError('power loss')
+        self.enterContext(patch.multiple(build,HERE=root,ROOT=target,check=lambda:True,
+            read=read,run=simulate,validate=lambda data:self.assertEqual(data,b'pilinbpq64')))
+        self.enterContext(patch.object(os,'geteuid',return_value=0,create=True))
+        self.enterContext(patch.object(os,'sync',create=True))
+        self.enterContext(patch.object(Path,'glob',return_value=[]))
+        if os.name=='nt':self.enterContext(patch.object(Path,'symlink_to'))
+        installed=True
+        with self.assertRaisesRegex(SystemExit,'Existing Dire Wolf'):build.install()
+        installed=False
+        with self.assertRaisesRegex(OSError,'power loss'):build.install()
+        self.assertFalse(target.exists())
+        import shutil
+        copy=shutil.copyfile
+        for filename in ('bpq32.cfg','probe.py'):
+            def interrupt(src,dst):
+                if src.name==filename:raise OSError('copy failed')
+                return copy(src,dst)
+            with patch.object(shutil,'copyfile',side_effect=interrupt):
+                with self.assertRaisesRegex(OSError,'copy failed'):build.install()
+            self.assertFalse(target.exists())
+        build.install()
+        with patch.object(build,'run',side_effect=AssertionError('unexpected APT')):
+            build.install()
+            (target/'probe.py').write_bytes(b'wrong')
+            with self.assertRaises(ValueError):build.install()
+            (root/'.coto-base-owner').unlink()
+            with self.assertRaisesRegex(SystemExit,'No overwrite'):build.install()
+
+    def test_inventory(self):
+        rows=['installed\t'+n+'\tarm64\t1' for n in sorted(packages.REQUIRED)]
+        current=packages.inventory('\n'.join(reversed(rows)))
+        self.assertEqual(current,packages.inventory('\n'.join(rows)))
+        with self.assertRaises(ValueError):packages.inventory('\n'.join(rows[1:]))
+        self.assertFalse(packages.drift(current,current))
+        self.assertEqual(packages.drift(current,current.replace('nginx\tarm64\t1','nginx\tarm64\t2')),
+                         {'nginx:arm64':('1','2')})
+        path=Path(self.enterContext(tempfile.TemporaryDirectory()))/'packages.tsv'
+        with patch.object(subprocess,'check_output',return_value='\n'.join(rows)):
+            packages.record(path)
+        self.assertEqual(path.read_text(),current)
+
+    def test_private_manifest(self):
+        root=Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for name in manifest.DIRECT|{manifest.ARCHIVE,'scope_math.c'}:(root/name).touch()
+        manifest.check_inputs(root,generated=True)
+        for extra in ('fixture.bak','stale.service'):
+            (root/extra).touch()
+            with self.assertRaises(ValueError):manifest.check_inputs(root,generated=False)
+            (root/extra).unlink()
+        (root/'scope_math.so').unlink()
+        with self.assertRaises(ValueError):manifest.check_inputs(root,generated=True)
+
     def test_runtime_install(self):
         setup=(Path(__file__).resolve().parent/'private/setup.sh').read_text()
         start=setup.index('install_runtime()')

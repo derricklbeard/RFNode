@@ -168,7 +168,7 @@ def render(file):
     if file.name in ('ports.html','radio.html','dashboard.html'):
         if '<script>' not in body:raise ValueError('Missing radio script in '+file.name)
         body=body.replace('<script>','<script>\n'+radio_tabs+'\n',1)
-    return before+js+'<style>'+style+'/* '+license_text+' */'+styles+'</style>'+body
+    return before+js+'<script defer src="/session.js"></script><style>'+style+'/* '+license_text+' */'+styles+'</style>'+body
 
 def write_bpq():
     # Share the dashboard colors and background without serving the dashboard.
@@ -181,7 +181,8 @@ def write_bpq():
     sheet=css.replace('data-theme=', 'data-coto-bpq=')+Path('work/bpq-style.css').read_text(encoding='utf8')
     src=Path('work/bpq-appearance.js').read_text(encoding='utf8')
     out=Path('work/private')
-    (out/'coto-bpq.js').write_bytes(src.replace('PALETTE_NAMES',json.dumps(names)).encode())
+    session=Path(__file__).with_name('private').joinpath('session.js').read_bytes()
+    (out/'coto-bpq.js').write_bytes(session+b'\n'+src.replace('PALETTE_NAMES',json.dumps(names)).encode())
     (out/'coto-bpq.css').write_bytes(('/* '+license_text+' */\n'+sheet).encode())
     # Xara's CSP permits same-origin resources only. Use the dashboard's real
     # palette and typeface without inline CSS or changes to its security policy.

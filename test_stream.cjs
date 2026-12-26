@@ -6,6 +6,29 @@ const src=require('node:fs').readFileSync(__dirname+'/private/coto-stream.js','u
 const normal={low:false,stamp:1000},saver={low:true,stamp:1000};
 const settle=()=>new Promise(resolve=>setImmediate(resolve));
 
+test('logout leaves related tabs and handles failed requests',async()=>{
+ const source=require('node:fs').readFileSync(__dirname+'/private/session.js','utf8');
+ const events={},button={},result={},departures=[];
+ let token=null,status=503;
+ const listen=(name,fn)=>{events[name]=fn};
+ const document={documentElement:{},addEventListener:listen,getElementById:id=>id==='sign-out'?button:result};
+ vm.runInNewContext(source,{document,window:{addEventListener:listen},confirm:()=>true,AbortSignal,
+   localStorage:{getItem:()=>token,setItem:(k,v)=>{assert.equal(k,'coto.signout');token=v}},
+   location:{replace:url=>departures.push(url)},
+   fetch:async(url,options)=>{
+    assert.equal(url,'/logout');assert.equal(options.method,'POST');
+    assert.equal(options.headers['X-COTO-Action'],'logout');return {status};
+   }});
+ events.DOMContentLoaded();
+ await button.onclick();
+ assert.equal(token,null);assert.equal(button.disabled,false);assert.match(result.textContent,/unconfirmed/);
+ events.storage({key:'coto.dashboard.theme'});events.pageshow({persisted:true});
+ assert.equal(departures.length,0);
+ status=204;await button.onclick();assert.ok(token);
+ events.storage({key:'coto.signout'});events.pageshow({persisted:true});
+ assert.deepEqual(departures,['about:blank','about:blank','about:blank']);
+});
+
 async function viewer(initial){
  const button={},label={},events={},calls=[],timers=new Map(),requests=[];
  const listen=(name,fn)=>{events[name]=fn};

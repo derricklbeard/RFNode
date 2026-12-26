@@ -9,15 +9,17 @@ if not __debug__:raise RuntimeError('Image checks require assertions')
 def sha(p):
  with open(p,'rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
 assert sha('work/raw.img')=='98cc906a3119b9edb3a4ac8d996ceb727a8e4bbfffcf6860f43bd573ca3c992b'
-import io,json,themes,tempfile
+import io,json,themes,tempfile,runtime_manifest as manifest
 sys.path.insert(0,'work/private')
 import station
 build=P('work/BUILD').read_text().strip()
 if not build.isascii() or not build.isdecimal() or not int(build):raise ValueError('Invalid build')
+manifest.check_inputs(P('work/private'),generated=False)
 themes.write_bpq()
+manifest.check_inputs(P('work/private'),generated=True)
 staging=tempfile.TemporaryDirectory(dir='work',prefix='bundle-'+build+'-')
 r=P(staging.name)
-for name in ['build.py','probe.py']:
+for name in ['build.py','probe.py','packages.py']:
  shutil.copy(P('work/coto')/name,r)
 for n in ['screen.py','portal.py','linkhealth.py','link-logging.sh','starting.raw','failed.raw']:shutil.copy('work/'+n,r)
 shutil.copy('work/bpq',r/'pilinbpq64')
@@ -30,14 +32,13 @@ with tarfile.open(r/'private.tgz','w:gz') as private:
  archive=P('work/private/xara-arm64.tgz')
  assert sha(archive)=='217e77906c8f79e31a580d4109a7aeb802eca0db8a80c7174ea19409b0fc6c62'
  with tarfile.open(archive) as source:
-    for name,target in [('xara','xara'),('LICENSE','xara-LICENSE'),('README.md','xara-README.md')]:
+    for name,target in manifest.XARA.items():
         data=source.extractfile(name).read()
         info=tarfile.TarInfo(target)
         info.size=len(data)
         private.addfile(info,io.BytesIO(data))
- for file in P('work/private').iterdir():
-    if file==archive or file.name=='scope_math.c':continue
-    if file.name in private.getnames():raise ValueError('Duplicate runtime file: '+file.name)
+ for name in sorted(manifest.DIRECT):
+    file=P('work/private')/name
     if file.is_file():
         info=private.gettarinfo(str(file),arcname=file.name)
         info.mode=0o644
@@ -47,6 +48,7 @@ with tarfile.open(r/'private.tgz','w:gz') as private:
             private.addfile(info,io.BytesIO(data))
         else:
             with file.open('rb') as fh:private.addfile(info,fh)
+ assert sorted(private.getnames())==sorted(manifest.PAYLOAD)
 b=r/'build.py'
 s=b.read_text().replace('keyring.gpg','keyring.pgp').replace("run(*install_cmd)","run(*install_cmd,'-y')").replace("run(*apt,'update')","run(*apt,'-o','APT::Update::Error-Mode=any','update')")
 b.write_bytes(s.encode())

@@ -1,5 +1,7 @@
 import subprocess as sp, hashlib,io,tarfile,json,re,yaml,sys
 from pathlib import Path as P
+import runtime_manifest as manifest,shlex
+from coto import packages
 from pyfatfs.PyFatFS import PyFatFS
 if sys.argv[1:] not in ([],['--live']):
  sys.exit('Usage: python work/reconcile.py [--live]')
@@ -8,7 +10,10 @@ def pi(cmd,data=None):
  if not live_requested:raise RuntimeError('Offline verification cannot access the node')
  return sp.check_output(['ssh.exe','-o','BatchMode=yes','-o','ConnectTimeout=6','-o','StrictHostKeyChecking=yes','-o','HostKeyAlias=coto.local','-o','UserKnownHostsFile=outputs/COTO-current-hosts','-i','outputs/COTO-login','coto@192.168.4.33',cmd],input=data)
 def unpack(b):
- with tarfile.open(fileobj=io.BytesIO(b)) as t:return {m.name:t.extractfile(m).read() for m in t if m.isfile()}
+ with tarfile.open(fileobj=io.BytesIO(b)) as t:
+  entries=t.getmembers()
+  assert all(m.isfile() for m in entries) and len(entries)==len({m.name for m in entries})
+  return {m.name:t.extractfile(m).read() for m in entries}
 if not __debug__:raise RuntimeError('Release checks require assertions')
 build=P('work/BUILD').read_text().strip()
 assert build.isascii() and build.isdecimal() and int(build)>0
@@ -30,7 +35,17 @@ with PyFatFS(str(img),offset=8388608,read_only=True) as fs:
  assert hashlib.sha256(b).hexdigest().encode() in init
  outer=unpack(b)
 inner=unpack(outer['private.tgz'])
-for page in ('starting','setup','url','joining','offline','bench','clock','installing','retry','ready','failed'):
+assert inner.keys()==manifest.PAYLOAD
+assert outer['packages.py']==P('work/coto/packages.py').read_bytes()
+assert b"run(*install_cmd,'-y')" in outer['build.py']
+assert b'APT::Update::Error-Mode=any' in outer['build.py']
+assert b'.coto-base-owner' in outer['build.py']
+assert b'python3 -B packages.py' in outer['install.sh']
+pages=('starting','setup','url','joining','offline','bench','clock','installing','retry','ready','failed')
+assert outer.keys()==set(('build.py probe.py packages.py screen.py portal.py linkhealth.py link-logging.sh '
+    'pilinbpq64 bpq32.cfg UIUtil.cfg BUILD private.tgz pass install.sh coto-portal.service coto-install.service').split()) | {
+    page+'.raw' for page in pages} | {'glyph'+str(ord(c)) for c in '0123456789.'}
+for page in pages:
  assert len(outer[page+'.raw'])==240*240*2,page
 for char in '0123456789.':
  assert len(outer['glyph'+str(ord(char))])==15*26*2,char
@@ -117,11 +132,20 @@ assert inner['coto-relay.ttf']==themes.font_path.read_bytes()
 for k in ('station.py','radios.py','profiles.json',*themes.pages):
  assert files[k]==(themes.render(P('work/private')/k).encode() if k.endswith('.html') else P('work/private',k).read_bytes()),k
 for file in ['nginx.conf','safari-nginx.conf']:
+ assert b'location = /logout {' in inner[file] and b'location = /session.js' in inner[file]
  assert b'sub_filter ' in inner[file] and b'data-xara src="/coto-bpq.js?' in inner[file]
  assert all(n in inner[file] for n in (b'/coto-xara.css',b'/coto-bpq.css',b'/coto-relay.ttf'))
+assert inner['session.js']==P('work/private/session.js').read_bytes()
+assert inner['coto-bpq.js'].startswith(inner['session.js'])
+assert b'id="sign-out"' in dash and b'/session.js' in dash
 if not live_requested:
  print('Offline image verified',sha,len(paths),'runtime files')
  sys.exit()
+installed=pi('sudo cat '+str(packages.PATH))
+current=packages.inventory(pi(shlex.join(packages.QUERY)).decode())
+changes=packages.drift(installed.decode(),current)
+if changes:print('Package changes since installation',changes)
+img.with_name(img.stem+'-packages.tsv').write_bytes(current.encode())
 pi('sh -n',b'\n'.join(v for n,v in files.items() if n.endswith('.sh')))
 live={line.split()[1]:line.split()[0] for line in pi('sudo sha256sum '+' '.join(paths.values())).decode().splitlines()}
 diff=[n for n,p in paths.items() if live.get(p)!=hashlib.sha256(files[n]).hexdigest()]
@@ -143,6 +167,7 @@ filtered=[l for l in bpq.splitlines() if not re.match(rb'(?i)^\s*USER\s*=',l)]
 assert filtered==station.render(inner['bpq32.cfg'],station.settings(state)).splitlines()
 manifest=''.join(live[p]+'  '+p+'\n' for p in sorted(paths.values()))
 expected=dict(live)
+expected[str(packages.PATH)]=hashlib.sha256(installed).hexdigest()
 for p,content in [('/var/lib/coto-profiles/profiles.json',profile_bytes),('/var/lib/linbpq/bpq32.cfg',bpq),('/var/lib/linbpq/UIUtil.cfg',ui)]:
  expected[p]=hashlib.sha256(content).hexdigest()
 program=P('work/record_release.py').read_text()

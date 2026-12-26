@@ -293,6 +293,21 @@ JOBS=['coto-usage.socket','coto-usage.service','coto-meter','coto-network','coto
       'coto-profiles','coto-telnet.socket','coto-telnet.service','coto-password.socket',
       'coto-password.service','linbpq','coto-safari','coto-web','wg-quick@wg0']
 
+def active_jobs():
+    # Query once before touching any unit. A socket starts its own helper
+    # on demand, so never launch a connection handler without its socket.
+    units=[unit if '.' in unit else unit+'.service' for unit in JOBS]
+    raw=subprocess.check_output(['systemctl','show','--property=Id,LoadState,ActiveState',*units],
+                                text=True,timeout=15)
+    states={}
+    for block in raw.strip().split('\n\n'):
+        fields=dict(line.split('=',1) for line in block.splitlines())
+        require(fields.get('LoadState')=='loaded','Recovery unit unavailable')
+        states[fields['Id']]=fields['ActiveState']
+    require(set(states)==set(units),'Incomplete recovery unit snapshot')
+    return [job for job,unit in zip(JOBS,units) if not job.endswith('.service')
+            and states[unit] in ('active','activating','reloading')]
+
 def recover(raw,root,action,keep_password=False):
     require(action in ('check','restore'),'Unknown recovery operation')
     targets=FILES|APPS|{PUBLIC_CA}
@@ -305,8 +320,9 @@ def recover(raw,root,action,keep_password=False):
         print('Isolated recovery test passed.')
         return
     run('systemctl','is-active','--quiet','coto-guard')
-    run('systemctl','stop',*JOBS)
+    prior=active_jobs()
     try:
+        run('systemctl','stop',*JOBS)
         backup=Path(tempfile.mkdtemp(prefix='before-restore-',dir=root/'var/backups'))
         print('Rollback directory:',backup)
         for name in targets:
@@ -316,15 +332,30 @@ def recover(raw,root,action,keep_password=False):
                 shutil.copy2(path,backup/name)
         # LinBPQ can flush its application files on shutdown. Preserve its final values.
         rebuild_apps(data,root)
+        starting=False
+        enabling=False
         try:
             apply(data,root,targets)
             for cfg in CONFIGS:run('nginx','-t','-c',str(root/LIB/cfg))
-        except Exception:
-            apply({n:(backup/n).read_bytes() for n in targets if (backup/n).exists()},root,targets)
+            starting=True
+            run('systemctl','start',*[s for s in JOBS if not s.endswith('.service')])
+            if WG+'wg44.conf' in data:
+                enabling=True
+                run('systemctl','enable','--now','wg-quick@wg44')
+        except BaseException as error:
+            try:
+                if enabling:run('systemctl','disable','--now','wg-quick@wg44')
+                if starting:run('systemctl','stop',*JOBS)
+                apply({n:(backup/n).read_bytes() for n in targets if (backup/n).exists()},root,targets)
+            except Exception as rollback:
+                error.add_note(f'Rollback failed. Backup at {backup}: {rollback}')
             raise
-    finally:
-        run('systemctl','start',*[s for s in JOBS if not s.endswith('.service')])
-    if WG+'wg44.conf' in data:run('systemctl','enable','--now','wg-quick@wg44')
+    except BaseException as error:
+        try:
+            if prior:run('systemctl','start',*prior)
+        except Exception as cleanup:
+            error.add_note('Service recovery also failed: '+str(cleanup))
+        raise
     print('Restored. Radio is Network only. Review before activating a profile.')
 
 def main(argv=None,root=Path('/')):

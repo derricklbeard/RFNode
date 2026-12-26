@@ -934,6 +934,10 @@ class Handler(BaseHTTPRequestHandler):
                 p.update(station.beacon(data['beacon']))
             elif data['action']=='save':
                 if data.get('token')!=Handler.test_token:raise ValueError('Settings changed. Reload first.')
+                # Legacy packet profiles on disk omit false. New submissions
+                # must choose explicitly, even when the profile is inactive.
+                if data['profile'].get('mode')=='audio' and type(data['profile'].get('rx_only')) is not bool:
+                    raise ValueError('Choose receive only or receive and transmit before saving.')
                 if station.is_arq(data['profile']) and not {'bandwidth','drive_db','rx_only'}<=data['profile'].keys():
                     raise ValueError('Reload Radio Profiles before saving modem settings.')
                 if data['profile'].get('mode')!='off' and 'rf_port' not in data['profile']:

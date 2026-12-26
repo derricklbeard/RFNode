@@ -18,12 +18,11 @@ done
 echo 'COTO: clock synchronized. Starting package installation.'
 echo installing > "$stage"
 export DEBIAN_FRONTEND=noninteractive
-if [ ! -x /opt/k6spx-coto/bench1/linbpq ]; then
-    python3 build.py install
-fi
+python3 -B build.py install
 install -d -m 0755 /usr/local/lib/coto
 tar --no-same-owner --no-same-permissions -xzf private.tgz -C /usr/local/lib/coto
 sh /usr/local/lib/coto/setup.sh
+python3 -B packages.py
 # Same software and provisioning release on a fresh image.
 build=$(cat /opt/coto/BUILD)
 case "$build" in ''|*[!0-9]*) exit 1;; esac

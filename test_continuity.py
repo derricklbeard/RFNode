@@ -362,6 +362,27 @@ class Station(unittest.TestCase):
         self.assertEqual(self.saved[-1]['assigned']['6'],'FTX-1 VHF')
         self.assertFalse(self.pauses or self.restarts)
 
+    def test_audio_save_requires_explicit_operation(self):
+        original='FTX-1 VHF'
+        base=self.state['profiles'][original]
+        self.state['profiles']['Idle']=dict(base,name='Idle')
+        self.state['pins']={'Idle':['pin']}
+        for old,name in [('', 'New'),('Idle','Idle'),('Idle','Renamed'),(original,original)]:
+            for bad in [None,0,1,'true','false','omitted']:
+                p=dict(base,name=name,rx_only=bad)
+                if bad=='omitted':del p['rx_only']
+                self.assertEqual(self.request('save',profile=p,from_name=old),400)
+                self.assertIn('receive only',self.last_reply.args[1]['error'])
+        self.assertFalse(self.saved or self.pauses or self.restarts)
+        for flag in (True,False):
+            with patch.object(radios,'identify',return_value=['fixture']):
+                self.assertEqual(self.request('save',profile=dict(base,name='New',rx_only=flag),from_name=''),200)
+            p=self.saved[-1]['profiles']['New']
+            with patch.object(radios,'receive_device',return_value='fake'):
+                _,out,key,_=radios.modem_audio(p,False)
+            self.assertEqual(out=='null',flag)
+            self.assertEqual(key,None if flag else base['ptt'])
+
     def test_inactive_pinned_profile_can_be_edited_offline(self):
         name='Offline HF'
         profile=radios.clean(dict(self.state['profiles']['FTX-1 HF'],name=name,rx_only=True,

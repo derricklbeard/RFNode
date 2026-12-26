@@ -28,6 +28,19 @@ The upstream Xara checkout is maintained separately. To recover the local source
 
 ## First boot
 
+The builder verifies the private directory against `runtime_manifest.py`
+before generating assets. Keep backups and extra service files outside
+that directory. The build and release verifier check archive membership.
+
+The base installer records ownership under /opt/coto before installing
+packages. It verifies the complete staged bench before publishing it and
+checks it again on retry. Unrelated Dire Wolf and bench installations
+still require operator review. Setup writes the installed package names,
+architectures and versions to /var/lib/coto-packages.tsv before marking
+the installation complete. Live reconciliation compares that baseline
+with dpkg, reports changes and exports a separate package inventory.
+Missing required packages block release recording.
+
 After clock synchronization, the base installer supplies Dire Wolf and
 the firewall tools. With the guard active, setup installs missing nginx,
 FFTW, PulseAudio client, socat and iw packages in one APT transaction.
@@ -120,6 +133,13 @@ also requires a trusted client certificate whose serial is on the enrollment
 list. A browser may share login state across tabs. For a shared computer,
 use a private window and close all private windows when finished. An existing
 terminal connection can outlive a password change.
+
+Stop Tune before using Sign out. This asks the browser to clear cookies,
+cached HTTP credentials and cache, then leaves cooperating tabs at the
+same address in this browser profile. Use each address separately.
+The device certificate stays enrolled. Browsers differ in how they clear
+credentials. Close all private windows or quit the browser on shared
+devices, especially when storage is disabled or a tab is unresponsive.
 
 Each LAN enrollment link expires independently after ten minutes. A failed
 device change rolls back the allowlist and registry on handled errors.

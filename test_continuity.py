@@ -167,6 +167,45 @@ class Station(unittest.TestCase):
         self.assertTrue(self.saved[0]['network']['public'])
         self.assertFalse(self.pauses or self.restarts)
 
+    def test_rename_preserves_assignment_and_usb_identity(self):
+        old='FTX-1 HF'
+        new='Field HF'
+        self.state['pins']={old:['fake-audio','fake-serial']}
+        self.assertEqual(self.request('rename',name=old,new_name=new),200)
+        saved,=self.saved
+        self.assertEqual(saved['active'],new)
+        self.assertEqual(saved['assigned']['5'],new)
+        self.assertIn(new,saved['enabled'])
+        self.assertNotIn(old,saved['profiles'])
+        self.assertIn(old,saved['retired_profile_names'])
+        self.assertEqual(saved['pins'],{new:self.state['pins'][old]})
+        self.assertEqual(saved['profiles'][new],dict(self.state['profiles'][old],name=new))
+        self.assertEqual(self.restarts,[])
+
+    def test_profile_collisions_and_live_deletion(self):
+        name='FTX-1 HF'
+        profile=self.state['profiles'][name]
+        self.assertEqual(self.request('delete',name=name),400)
+        self.assertEqual(self.request('rename',name=name,new_name='FTX-1 VHF'),400)
+        self.assertEqual(self.request('save',profile=profile,from_name=''),400)
+        self.assertIn('unique name',self.last_reply.args[1]['error'])
+        missing=dict(profile,name='Deleted')
+        self.assertEqual(self.request('save',profile=missing,from_name='Deleted'),400)
+        self.assertEqual(self.request('save',profile=dict(name='Invalid',mode='off'),from_name=''),400)
+        self.assertFalse(self.saved or self.pauses or self.restarts)
+
+    def test_create_and_delete_offline_serial_profile(self):
+        profile=dict(name='Spare TNC',mode='serial',rf_port=6,rate=9600,
+                     serial='/dev/serial/by-id/example')
+        with patch.object(radios,'identify',side_effect=OSError):
+            self.assertEqual(self.request('save',profile=profile,from_name=''),200)
+        self.state=self.saved[-1]
+        self.assertEqual(self.state['profiles']['Spare TNC']['serial'],profile['serial'])
+        self.assertEqual(self.request('delete',name='Spare TNC'),200)
+        self.assertNotIn('Spare TNC',self.saved[-1]['profiles'])
+        self.assertEqual(self.saved[-1]['assigned']['6'],'FTX-1 VHF')
+        self.assertFalse(self.pauses or self.restarts)
+
     def test_unrelated_profile_switch_keeps_bpq(self):
         current=self.state['profiles']['FTX-1 HF']
         replacement=dict(current,name='Spare',audio='Spare',serial='/dev/serial/by-id/spare')

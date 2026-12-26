@@ -123,6 +123,9 @@ function suggest(reset=false) {
     el('rx_channel').value = match?.rx_channel || 'mono';
     el('operation').value = 'rx';
   }
+  // Never pair a saved device with the other half of a different USB interface.
+  if (!reset && (!match || (el('audio').value && el('audio').value!==match.audio) ||
+      (el('serial').value && el('serial').value!==match.serial))) return;
   if (reset || !el('audio').value) el('audio').value = match?.audio || '';
   if (reset || !el('serial').value) serialChoices(match?.serial || '');
 }
@@ -263,7 +266,7 @@ function edit() {
   portChoices(profile.rf_port);
   if (profile.baud === 9600) el('band').value = '';
   el('operation').value = profile.rx_only || profile.setup || profile.mode !== 'audio' ? 'rx' : 'tx';
-  if (profile.setup) suggest(true);
+  if (profile.setup) suggest(!profile.name);
   if(location.hash==='#beacon'){
     el('beacon').open=true;
     requestAnimationFrame(()=>el('beacon').scrollIntoView());
@@ -276,8 +279,14 @@ function edit() {
   originalFields=settingsFingerprint();
 }
 let profilePending=false;
+function sameSelection(data,key){
+  return JSON.stringify(data.station)===JSON.stringify(state.station)&&
+    JSON.stringify(data.profiles[key])===JSON.stringify(state.profiles[key])&&
+    data.enabled.includes(key)===enabled(key);
+}
 async function request(data, refreshOnly=false, snapshot=null) {
   if(profilePending)return;
+  if(!state)refreshOnly=false;
   profilePending=true;
   const selected = state ? el('saved').value : null;
   const controls = document.querySelectorAll('button,select,input,textarea');
@@ -293,9 +302,18 @@ async function request(data, refreshOnly=false, snapshot=null) {
       if(data)notifyRadios();
     }
     if(!result.station.port_name_1)throw Error('Refresh after the station update.');
+    el('audios').replaceChildren(...result.devices.audio.map(name => new Option(name,name)));
+    if (refreshOnly) {
+      // Refresh hardware without attaching an old form to a newer profile or token.
+      state.devices=result.devices;
+      state.hardware_templates=result.hardware_templates;
+      serialChoices(el('serial').value);
+      if(!sameSelection(result,selected)){
+        el('msg').textContent='This profile or its port changed in another tab. Your edits are preserved. Reload before saving.';
+        return;
+      }
+    }
     state = result;
-    el('audios').replaceChildren(...state.devices.audio.map(name => new Option(name,name)));
-    if (refreshOnly) serialChoices(el('serial').value);
     const active=state.profiles[data?.name||state.active];
     el('active').textContent=state.enabled.length?state.enabled.map(name=>{
       const p=state.profiles[name];
@@ -310,13 +328,13 @@ async function request(data, refreshOnly=false, snapshot=null) {
     const preferred=data?.new_name ?? data?.profile?.name ?? selected;
     el('saved').value = [...el('saved').options].some(o=>o.value===preferred)
       ? preferred : state.enabled.includes(state.active)?state.active:el('saved').options[0].value;
-    if (refreshOnly && el('mode').value === 'audio') suggest();
+    if (refreshOnly && !snapshot && el('mode').value === 'audio' && (!dirty || !chosen())) suggest();
     if (!refreshOnly) edit();
     if (data?.action === 'test') {
       el('testResult').textContent = data.test === 'ptt' ?
         'One-second pulse complete. PTT released.' : data.test==='tone'?'Two-second tone played at '+active.drive_db+' dB. PTT released.':'One '+nodeCall()+' frame played. PTT released.';
     }
-    el('msg').textContent = data?.action==='delete'?'Profile deleted.':data?.action==='rename'?'Profile renamed.':data?.action==='beacon'?'Beacon settings saved.':refreshOnly ? 'Device list refreshed.' :
+    el('msg').textContent = data?.action==='delete'?'Profile deleted.':data?.action==='rename'?'Profile renamed.':data?.action==='beacon'?'Beacon settings saved.':refreshOnly ? (snapshot?'Other ports changed. Your edits are preserved.':'Device list refreshed.') :
       data?.action === 'save' && data.from_name && data.from_name!==data.profile.name ? 'Profile renamed.' :
       data?.action === 'save' ? (enabled(data.profile.name) ? 'Active profile saved.' : 'Profile saved. Activate it in Communication ports.') : '';
   } catch (error) {
@@ -553,16 +571,7 @@ el('save').onclick = () => {
   saveProfile(profile);
 };
 watchRadios(()=>!tuning&&!profilePending&&state?.test_token,data=>{
- if(!dirty){request(null,false,data);return}
- const key=chosen();
- if(JSON.stringify(data.station)===JSON.stringify(state.station)&&
-    JSON.stringify(data.profiles[key])===JSON.stringify(state.profiles[key])&&
-    data.enabled.includes(key)===enabled(key)){
-  state.test_token=data.test_token;
-  state.enabled=data.enabled;
-  state.active=data.active;
-  el('msg').textContent='Other ports changed. Your edits are preserved.';
- }else el('msg').textContent='This profile or its port changed in another tab. Your edits are preserved. Reload before saving.';
+ request(null,dirty,data);
 });
 request();
 </script></html>

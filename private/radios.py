@@ -902,6 +902,12 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError('Refresh Radio profiles before saving HF drive.')
                 p=clean(data['profile'])
                 old_name=data.get('from_name')
+                if p['mode']=='off':
+                    raise ValueError('Network only is reserved.')
+                if old_name=='' and p['name'] in state['profiles']:
+                    raise ValueError('Choose a unique name or select the saved profile to edit it.')
+                if old_name and old_name not in state['profiles']:
+                    raise ValueError('The original radio profile is unavailable. Reload Radio Profiles.')
                 renamed=bool(old_name and old_name!=p['name'])
                 if renamed:rename_profile(state,old_name,p['name'])
                 existing=state['profiles'].get(p['name'],{})

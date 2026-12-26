@@ -97,3 +97,25 @@ The existing publication controls and peer allowlist still apply.
 Run `python3 -B test_continuity.py -v` with Python 3.11+ for temporary station
 fixtures, simulated modem and LinBPQ operations, and a loopback TCP relay test.
 The test uses ephemeral local ports and fake UDP transports.
+
+## On-demand receive monitoring
+
+Each active audio port keeps its modem running. The secondary ALSA reader starts
+only when the dashboard opens that port's RX snapshot or a packet spectrum
+request arrives. Both paths share one reader. Xara uses its native waterfall,
+so its secondary reader is needed only for the dashboard waveform.
+
+The dashboard keeps the reader active for three seconds after the last file
+open. Linux inotify watches the port directory because snapshots are replaced
+atomically. Keep nginx file caching disabled for both `/rx/` routes. Any local
+tool reading a port's `rx.json` also requests capture. Spectrum requests renew
+a separate 1.8-second timeout. Spectrum-only use skips waveform file updates.
+
+Run `python3 -B test_rx_meter.py -v` on Linux with Python 3.11+ for offline
+observer tests. They use temporary files, synthetic PCM, a fake FFT and private
+Unix sockets. No audio device or deployed services are needed. For a controlled
+Pi measurement, compare identical RX input with no browser, one dashboard,
+Standard and Fast spectrum, multiple viewers, then paused and closed tabs.
+Monitor the modem PID, CPU, memory, dropped frames and recorder count without
+reading the RX snapshot. After both timeouts expire, expect zero observer
+recorders and continuous modem reception.

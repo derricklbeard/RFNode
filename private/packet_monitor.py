@@ -89,8 +89,9 @@ def tx_peak(folder):
     except (OSError,ValueError,KeyError):return None
 
 class Monitor:
-    def __init__(self,folder,endpoint,profile,events=None):
+    def __init__(self,folder,endpoint,profile,events=None,wake_capture=None):
         self.events=events
+        self.wake_capture=wake_capture
         self.path=folder/'scope.sock'
         self.path.unlink(missing_ok=True)
         self.sock=socket.socket(socket.AF_UNIX)
@@ -184,8 +185,11 @@ class Monitor:
                             req+=part
                         if not req.startswith(b'GET '):continue
                         fast=int(b'x-coto-scope-fast: 1' in req.lower().split(b'\r\n')[1:])
-                        deadlines[fast]=time.monotonic()+1.8
+                        requested=time.monotonic()
+                        wake=requested>=self.deadline
+                        deadlines[fast]=requested+1.8
                         self.deadline=max(deadlines)
+                        if wake and self.wake_capture:self.wake_capture()
                         query=req.split(b' ')[1].partition(b'?')[2]
                         cursor=next((v[6:] for v in query.split(b'&') if v.startswith(b'after=')),b'').split(b'-')
                         a=b=0

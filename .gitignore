@@ -20,6 +20,7 @@
 !/test_recovery.py
 !/test_guard.py
 !/test_continuity.py
+!/test_rx_meter.py
 !/bpq-style.css
 !/xara-style.css
 !/coto/

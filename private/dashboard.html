@@ -359,6 +359,7 @@ function renderPorts(data){
  }
  if([...meter.options].some(opt=>opt.value===lastMeter))meter.value=lastMeter;
  meter.hidden=meter.length<2;
+ if(meter.value!==lastMeter)meter.dispatchEvent(new Event('change'));
  const values={...st};st.extra_ports.forEach((r,j)=>{values['port_name_'+(7+j)]=r.name;values['port_format_'+(7+j)]=r.format});
  showPortNames(values);
 }
@@ -528,18 +529,20 @@ function monitorRx(){
  }
  async function poll(){
    if(ended||document.hidden||savingData)return;
+   const port=el('meter-port').value;
+   if(!port)return flat('RX · No audio input');
    const request=new AbortController();controller=request;
    const timeout=setTimeout(()=>request.abort(),2300);
    let delay=350;
    try{
-     const response=await fetch('/rx/'+(el('meter-port').value||1)+'.json',{cache:'no-store',signal:request.signal});
+     const response=await fetch('/rx/'+port+'.json',{cache:'no-store',signal:request.signal});
      if(!response.ok){if(response.status===401||response.status===403)ended=true;throw Error()}
      const data=await response.json();
      const age=Date.parse(response.headers.get('Date'))-Date.parse(response.headers.get('Last-Modified'));
      if(data.state==='live'&&age>2000)data.state='offline';
      if(controller!==request)return;
      update(data);
-     if(data.state!=='live')delay=2000;
+     if(data.state!=='live'&&data.state!=='starting')delay=2000;
    }catch{if(controller===request)flat('RX · Unavailable');delay=2000}
    finally{
      clearTimeout(timeout);
@@ -554,6 +557,9 @@ function monitorRx(){
  const restart=()=>{pause();if(savingData)flat('RX · Data saver');else if(!document.hidden)poll()};
  document.addEventListener('visibilitychange',restart);
  document.addEventListener('bandwidthchange',restart);
+ el('meter-port').addEventListener('change',restart);
+ window.addEventListener('pagehide',pause);
+ window.addEventListener('pageshow',event=>{if(event.persisted)restart()});
  poll();
  return ()=>{ended=true;pause()};
 }

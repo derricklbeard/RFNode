@@ -71,6 +71,8 @@ done < ip-services
 install -d -m0750 -o coto-usage -g www-data /var/lib/coto-usage
 install -d -m0700 -o coto-meter -g www-data /var/lib/coto-meter
 systemctl daemon-reload
+systemctl enable coto-update-recovery.service
+systemctl enable --now coto-software.socket
 systemctl enable --now linbpq.service coto-status.service
 systemctl enable --now coto-provision.socket coto-password.socket coto-telnet.socket coto-safari coto-profiles coto-radio coto-network
 systemctl enable --now coto-meter.service coto-usage.socket

@@ -168,7 +168,23 @@ def start_tune(profile,verify):
         stop_tune()
         raise
 
+def radio_lock():
+    import os as filesystem
+    from fcntl import flock, LOCK_SH, LOCK_NB
+    fd=filesystem.open(Path(__file__).resolve().parent,filesystem.O_RDONLY)
+    try:flock(fd,LOCK_SH|LOCK_NB)
+    except OSError:
+        filesystem.close(fd)
+        raise ValueError("Software update in progress")
+    return fd
+
 def pulse(profile,audio,verify,interactive=False):
+    import os as filesystem
+    fd=radio_lock()
+    try:return _pulse(profile,audio,verify,interactive)
+    finally:filesystem.close(fd)
+
+def _pulse(profile,audio,verify,interactive=False):
     player=None
     line = termios.TIOCM_RTS if profile['ptt'] == 'RTS' else termios.TIOCM_DTR
     mask = array.array('i', [line])

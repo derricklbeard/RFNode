@@ -1,6 +1,12 @@
 """Exact private payload for the offline image builder and verifier."""
 SOURCE=frozenset("""
 activate44.sh
+software.py
+release.pub
+coto-software.socket
+coto-software.service
+coto-update.service
+coto-update-recovery.service
 provision.py
 coto-provision.service
 coto-provision.socket

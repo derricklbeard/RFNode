@@ -174,6 +174,14 @@ textarea{font:16px monospace;display:block;width:100%;box-sizing:border-box;resi
 <small>Recent events use station time. “Clock pending” marks an event recorded before clock synchronization. The footer shows the current clock status. The reboot guard clears after 15 minutes of stable Wi-Fi.</small>
 <ol id="link-events" style="padding-left:22px;line-height:1.6;overflow-wrap:anywhere"></ol>
 </details>
+<details id="software"><summary>Software</summary>
+<p id="sw-status" role="status">Open to read installed versions.</p>
+<p id="sw-date"></p>
+<button id="sw-check" type="button">Check for updates</button>
+<button id="sw-all" type="button" disabled>Update all compatible</button>
+<p>Only manual checks and downloads use the internet. Upstream versions are informational. Only signed, compatible COTO releases can be installed. Kernel changes require a new image.</p>
+<div id="sw-list" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:1em;overflow-wrap:anywhere"></div>
+</details>
 <details id="station"><summary>Station settings</summary>
 <section id="node-access">
 <h3>Local access</h3>
@@ -809,5 +817,65 @@ el('change-login').addEventListener('submit',async event=>{
  for(const [id,action] of Object.entries({'rename-node':'rename','connect-44':'apply','disable-44':'disable','test-44':'test'}))get(id).onclick=()=>request(action);
  get('station').addEventListener('toggle',()=>{if(get('station').open&&!state)request()});
  if(get('station').open)request();
+})();
+// Software inventory
+;(()=>{
+ const el=id=>document.getElementById(id),panel=el('software'),list=el('sw-list'),status=el('sw-status');
+ let state,offers=[],timer,busy=false;
+ function lock(active){
+  el('sw-check').disabled=active;
+  el('sw-all').disabled=active||!offers.length;
+  for(const button of list.querySelectorAll('button'))button.disabled=active;
+ }
+ function render(s){
+  state=s;offers=[];list.replaceChildren();
+  el('sw-date').textContent='Last successful check · '+(s.checked?new Date(s.checked*1000).toLocaleString():'Never')+
+   (s.valid?'':' · Latest versions unknown')+(s.reboot?' · Reboot required':'');
+  for(const [key,row] of Object.entries(s.rows)){
+   const card=document.createElement('section'),offer=row.offer;
+   function line(tag,text){const x=document.createElement(tag);x.textContent=text;card.appendChild(x);return x}
+   line('h3',row.label);
+   line('p','Installed · '+row.installed).title=row.revision;
+   line('p','Latest compatible · '+(offer?offer.version:!s.valid||!row.revision?'Unknown':key==='kernel'?'Image only':'No compatible update'));
+   line('small','Upstream · '+(row.upstream||'Unknown'));
+   if(offer){
+    offers.push(key);
+    line('p',offer.notes+(offer.reboot?' · Reboot required':''));
+    line('button','Update '+row.label).onclick=()=>update([key]);
+   }
+   list.appendChild(card);
+  }
+ }
+ function update(keys){
+  const items=keys.map(k=>state.rows[k]),size=items.reduce((a,r)=>a+r.offer.size,0);
+  if(confirm('Install '+items.map(r=>r.label+' '+r.offer.version).join(', ')+' ('+(size/1048576).toFixed(2)+' MiB)?\nAffected services may disconnect. Keep power on. Disable transmit and stop radio tests first.'+
+    (items.some(r=>r.offer.reboot)?'\nReboot required afterwards.':'')))request({action:'install',fingerprint:state.fingerprint,components:keys});
+ }
+ async function api(job,short){
+  const res=await fetch('/software-api'+(short?'?status':''),job?{method:'POST',headers:{'Content-Type':'application/json','X-COTO-Action':'software'},body:JSON.stringify(job)}:{cache:'no-store'});
+  const data=await res.json();if(!res.ok)throw Error(data.message);return data;
+ }
+ async function request(job,short=false){
+  if(busy)return;
+  busy=true;clearTimeout(timer);lock(true);
+  let running=false;
+  try{
+   let result=await api(job,short);
+   if((job||short)&&!result.busy)result=await api();
+   if(result.rows)render(result);
+   const info=result.status||result;
+   status.textContent=info.message;running=info.busy;
+  }catch(e){status.textContent='Reopen Software to refresh. '+e.message;offers=[];list.replaceChildren();el('sw-date').textContent='Latest versions unknown'}
+  finally{
+   busy=false;lock(running);
+   if(running&&panel.open&&!document.hidden)timer=setTimeout(()=>request(null,true),2000);
+  }
+ }
+ el('sw-check').onclick=()=>request({action:'check'});
+ el('sw-all').onclick=()=>update(offers);
+ function refresh(){clearTimeout(timer);if(panel.open&&!document.hidden)request()}
+ panel.addEventListener('toggle',refresh);
+ document.addEventListener('visibilitychange',refresh);
+ refresh();
 })();
 </script></html>

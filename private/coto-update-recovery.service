@@ -1,0 +1,14 @@
+[Unit]
+Description=COTO interrupted update recovery
+DefaultDependencies=no
+After=local-fs.target
+Before=coto-guard.service network-pre.target sysinit.target
+[Service]
+StateDirectory=coto-software
+StateDirectoryMode=0700
+UMask=0077
+Type=oneshot
+TimeoutStartSec=20min
+ExecStart=/usr/bin/python3 -IB /usr/local/lib/coto/software.py boot
+[Install]
+WantedBy=sysinit.target

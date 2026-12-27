@@ -835,6 +835,11 @@ class Handler(BaseHTTPRequestHandler):
         public.update(kinds=station.kinds(st),names=names,services=service_masks(state))
         self.reply(200,dict(public,rf_port=station.rf_port(active),devices=devices,hardware_templates={'ftx1':ftx1},bands=BANDS,test_token=Handler.test_token,network_status=report))
     def do_POST(self):
+        try:fd=radio_tests.radio_lock()
+        except ValueError as e:return self.reply(409,dict(error=str(e)))
+        try:return self._post()
+        finally:os.close(fd)
+    def _post(self):
         try:
             if self.headers.get('X-COTO-Action')!='radio' or self.headers.get_content_type()!='application/json':
                 raise ValueError('Submit using the COTO dashboard.')

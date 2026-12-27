@@ -23,6 +23,27 @@ import radios,station,telnet_users,network
 with patch.dict(sys.modules,status_colors=types.SimpleNamespace(PALETTES={'dead-air':('Test','')})):
     import community
 
+if os.name=='nt':
+    # The image uses Linux directory locks. Windows tests use a disposable handle.
+    radios.radio_tests.radio_lock=lambda:os.open(os.devnull,os.O_RDONLY)
+
+@unittest.skipIf(os.name=='nt','Linux directory flock')
+class UpdateLock(unittest.TestCase):
+    def test_radio_lock(self):
+        import fcntl
+        fd=os.open(SRC,os.O_RDONLY)
+        self.addCleanup(os.close,fd)
+        other=radios.radio_tests.radio_lock()
+        try:
+            with self.assertRaises(BlockingIOError):fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        finally:os.close(other)
+        fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        with self.assertRaises(ValueError):radios.radio_tests.radio_lock()
+        h=object.__new__(radios.Handler)
+        h.reply=Mock()
+        h.do_POST()
+        self.assertEqual(h.reply.call_args.args[0],409)
+
 def fixture():
     state=json.loads((SRC/'profiles.json').read_bytes())
     state['station']['call']='W1XYZ'

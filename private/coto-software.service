@@ -1,0 +1,11 @@
+[Unit]
+Description=COTO software inventory
+[Service]
+StateDirectory=coto-software
+StateDirectoryMode=0700
+UMask=0077
+ProtectSystem=strict
+ProtectHome=yes
+NoNewPrivileges=yes
+PrivateTmp=yes
+ExecStart=/usr/bin/python3 -IB /usr/local/lib/coto/software.py serve

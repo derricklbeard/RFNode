@@ -1,7 +1,10 @@
 """Validated service policy and LinBPQ application settings."""
 import ipaddress,json,re
 from pathlib import Path
-IP='44.27.141.173'
+def public_ip():
+    try:return str(ipaddress.IPv4Address(Path('/etc/coto-address').read_text().strip()))
+    except (ValueError,OSError):return '127.0.0.1'
+IP=public_ip()
 STATE=Path('/var/lib/coto-profiles/profiles.json')
 REPORT=Path('/run/coto-network/state.json')
 CALL=r'(?=[A-Z0-9]*[A-Z])(?=[A-Z0-9]*[0-9])[A-Z0-9]{3,6}(?:-(?:[1-9]|1[0-5]))?'
@@ -28,7 +31,7 @@ def clean(net,base):
         p['node']=field(item,'node',CALL)
         check(p['node'] and p['node'].split('-')[0]!=base,'Use a different neighbor callsign.')
         ip=ipaddress.IPv4Address(item['ip'].strip())
-        check(ip.is_global and not ip.is_multicast and str(ip)!=IP,'Enter a public peer IPv4 address.')
+        check(ip.is_global and not ip.is_multicast and str(ip)!=public_ip(),'Enter a public peer IPv4 address.')
         p['ip']=str(ip)
         p['port']=int(item.get('port') or 0)
         check(1024<=p['port']<=65535 or (not p['port'] and not p['enabled']),'Confirm the peer UDP port (1024-65535).')

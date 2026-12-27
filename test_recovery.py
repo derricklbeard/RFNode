@@ -58,7 +58,7 @@ def certificates(path):
     openssl('x509','-in',path/'ca.pem','-outform','DER','-out',path/'local-ca.der')
     openssl('req','-new','-newkey','ec','-pkeyopt','ec_paramgen_curve:prime256v1','-nodes',
             '-subj','/CN=coto.local','-keyout',path/'leaf.key','-out',path/'req')
-    (path/'ext').write_text('subjectAltName=DNS:coto.local,IP:'+r.network.IP+'\n')
+    (path/'ext').write_text('subjectAltName=DNS:coto.local,IP:'+'44.100.2.3'+'\n')
     openssl('x509','-req','-in',path/'req','-CA',path/'ca.pem','-CAkey',path/'ca.key',
             '-set_serial','42','-days','2','-extfile',path/'ext','-out',path/'leaf.pem')
     def load(name):return (path/name).read_bytes()
@@ -72,6 +72,10 @@ def tunnel(script,name):
     template=(SRC/script).read_text().split(name+' <<EOF\n',1)[1].split('\nEOF',1)[0]
     for token in ('$server','$phone','$peer','$pub','$key'):
         template=template.replace(token,base64.b64encode(bytes(range(32))).decode())
+    template=template.replace('127.0.0.1:51820','44.100.2.3:51820')
+    if name=='wg44.conf':
+        return r.provision.render(dict(addr='44.100.2.3',mtu='1380',keep='20',endpoint='44.100.1.1:44000',
+            peer=base64.b64encode(bytes(range(32))).decode(),key=base64.b64encode(bytes(range(1,33))).decode()))
     return (template+'\n').encode()
 
 class Build(unittest.TestCase):
@@ -134,7 +138,7 @@ class BrowserAccess(unittest.TestCase):
             def run(*args):
                 return subprocess.check_output(['openssl',*args],cwd=d)
             for attempt in range(2):
-                subprocess.run(['sh','-eu'],input=script.encode(),cwd=d,check=True,capture_output=True)
+                subprocess.run(['sh','-eu','-s','coto','192.0.2.17'],input=script.encode(),cwd=d,check=True,capture_output=True)
                 files=[(d/name).read_bytes() for name in ('COTO-local.cer','cert.pem','key.pem')]
                 if attempt:self.assertEqual(files,original)
                 else:original=files
@@ -142,6 +146,10 @@ class BrowserAccess(unittest.TestCase):
             issuers.append(run('x509','-in','ca.pem','-noout','-subject'))
             run('verify','-CAfile','ca.pem','-verify_ip','192.0.2.17','cert.pem')
             self.assertFalse((d/'ca.key').exists())
+            subprocess.run(['sh','-eu','-s','bench-2','10.1.1.7'],input=script.encode(),cwd=d,check=True,capture_output=True)
+            self.assertEqual(original[0],(d/'COTO-local.cer').read_bytes())
+            run('verify','-CAfile','ca.pem','-verify_ip','10.1.1.7','cert.pem')
+            run('verify','-CAfile','ca.pem','-verify_hostname','bench-2.local','cert.pem')
         self.assertNotEqual(*issuers)
 
     def test_password_replacement_and_failure(self):
@@ -497,7 +505,7 @@ class Recovery(unittest.TestCase):
         r.run.side_effect=fail
         with self.assertRaisesRegex(OSError,'tunnel failed'):
             r.recover(archive(self.files),self.root,'restore',True)
-        self.assertEqual(self.commands[-3],('systemctl','disable','--now','wg-quick@wg44'))
+        self.assertEqual(self.commands[-4],('systemctl','disable','--now','wg-quick@wg44'))
         self.assertEqual(before,{k:v for k,v in self.snapshot().items() if 'backups' not in k.parts})
 
     def test_restart_failure_rolls_back(self):
@@ -508,7 +516,7 @@ class Recovery(unittest.TestCase):
         r.run.side_effect=fail
         with self.assertRaisesRegex(OSError,'start failed'):
             r.recover(archive(self.files),self.root,'restore')
-        self.assertEqual(self.commands[-2][:2],('systemctl','stop'))
+        self.assertEqual(self.commands[-3][:2],('systemctl','stop'))
         self.assertEqual(self.commands[-1],('systemctl','start','coto-web','coto-password.socket'))
         self.assertEqual(before,{k:v for k,v in self.snapshot().items() if 'backups' not in k.parts})
 

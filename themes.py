@@ -159,9 +159,10 @@ def render(file):
         assert body.count('id="coto-theme"')==1
         ordered=[paths[8],paths[0],'M3 4h7v6H3zM14 14h7v6h-7zM6 10v7h8M10 7h7v7',*paths[2:8],
                  'M2 12h4l3-8 5 16 3-8h5','M3 13v-2m4 7V6m5 15V3m5 15V6m4 7v-2','M2 12h4l3-8 6 16 3-8h4M4 5l2 2m12 10 2 2','M2 12h4l3-8 6 16 3-8h4',*paths[8:]]
-        assert body.count('<a ')==len(ordered)
+        internal=r'<a (?!href="https://)[^>]+>'
+        assert len(re.findall(internal,body))==len(ordered)
         icons=iter(ordered)
-        body=re.sub(r'<a [^>]+>',lambda m:m[0]+'<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="'+next(icons)+'"/></svg>',body)
+        body=re.sub(internal,lambda m:m[0]+'<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="'+next(icons)+'"/></svg>',body)
         styles=css+control+hud
     else:
         styles=css+hud.splitlines()[1]+forms

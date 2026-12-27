@@ -109,13 +109,13 @@ class PackageSetup(unittest.TestCase):
             self.assertEqual(p.returncode,result,p.stderr)
             return p.stdout.splitlines()
         apt='apt-get -y --no-install-recommends --no-remove install '
-        fresh=['systemctl mask nginx.service',apt+'nginx libfftw3-single3 libpulse0 socat iw']
+        fresh=['systemctl mask nginx.service',apt+'nginx libfftw3-single3 libpulse0 avahi-utils socat iw']
         self.assertEqual(run(result=100),fresh)
         self.assertEqual(run(),fresh+['done'])
         for name in ('nginx','iw'):stub(name,'exit 0')
-        self.assertEqual(run('libpulse0'),[apt+'libfftw3-single3 socat','done'])
+        self.assertEqual(run('libpulse0'),[apt+'libfftw3-single3 avahi-utils socat','done'])
         stub('socat','exit 0')
-        self.assertEqual(run('libpulse0 libfftw3-single3'),['done'])
+        self.assertEqual(run('libpulse0 libfftw3-single3 avahi-utils'),['done'])
 
 class Onboarding(unittest.TestCase):
     def setUp(self):
@@ -147,10 +147,12 @@ class Onboarding(unittest.TestCase):
         self.request(client='192.168.4.2').send_error.assert_called_once_with(403)
         fields=dict(t=portal.token,pw='Fixture 123',selected='Cafe')
         self.request(**dict(fields,t='expired')).send_error.assert_called_once_with(400)
+        self.request(**fields,hostname='bad.name').send_error.assert_called_once_with(400)
         self.request(**fields,hidden='yes').send_error.assert_called_once_with(400)
         self.request(**fields,ssid='é'*17).send_error.assert_called_once_with(400)
         self.assertIsNone(portal.new)
-        self.request(**fields)
+        self.request(**fields,hostname='Radio-7')
+        self.assertEqual(portal.requested,'radio-7')
         self.assertEqual(portal.new,('Cafe','Fixture 123',False))
         self.request(**fields,ssid='Hidden : WiFi',hidden='yes')
         self.assertEqual(portal.new,('Hidden : WiFi','Fixture 123',True))

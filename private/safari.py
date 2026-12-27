@@ -13,7 +13,7 @@ import uuid
 from pathlib import Path
 
 ROOT=Path('/etc/coto-safari')
-PUBLIC='44.27.141.173'
+PUBLIC=Path('/etc/coto-address').read_text().strip() if Path('/etc/coto-address').exists() else '127.0.0.1'
 def openssl(*args,stdin=None):
     return subprocess.run(['openssl',*map(str,args)],input=stdin,stdout=subprocess.PIPE,check=True).stdout
 
@@ -26,7 +26,7 @@ def issue(directory,identity,kind,work):
     key,csr,cert=work/'leaf.key',work/'leaf.csr',work/'leaf.pem'
     openssl('req','-new','-newkey','rsa:2048','-nodes','-sha256','-subj','/CN='+identity,'-keyout',key,'-out',csr)
     ext='basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage='+kind+'\n'
-    if kind=='serverAuth':ext+='subjectAltName=IP:'+PUBLIC+'\n'
+    if kind=='serverAuth':ext+='subjectAltName=IP:'+identity+'\n'
     (work/'ext').write_text(ext)
     serial=secrets.token_hex(16).upper().lstrip('0') or '1'
     if len(serial)%2:serial='0'+serial

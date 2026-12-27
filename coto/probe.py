@@ -1,6 +1,6 @@
 import shutil, socket, subprocess, time, sys
 from pathlib import Path
-root=Path('/opt/k6spx-coto/bench1')
+root=Path('/opt/coto-node/bench1')
 if set(p.name for p in Path('/sys/class/net').iterdir()) != {'lo'}:
     sys.exit('Bench requires an isolated network with loopback only.')
 shutil.copyfile(root/'bpq32.cfg','bpq32.cfg')

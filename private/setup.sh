@@ -13,7 +13,7 @@ install_runtime() {
   set -- "$@" nginx
  fi
  # FFT via ctypes and Mercury's linked PulseAudio client library (no server).
- for pkg in libfftw3-single3 libpulse0; do
+ for pkg in libfftw3-single3 libpulse0 avahi-utils; do
   if [ "$(dpkg-query -W -f='${db:Status-Status}' "$pkg" 2>/dev/null)" != installed ]; then
    set -- "$@" "$pkg"
   fi
@@ -39,7 +39,7 @@ install -d -m 0750 -g www-data /etc/coto-web
 if [ ! -s /etc/coto-web/users ]; then
  python3 -IB login.py reset
 fi
-sh /usr/local/lib/coto/local-cert.sh
+python3 -IB provision.py setup
 visudo -cf coto-telnet.sudoers
 install -m 0440 coto-telnet.sudoers /etc/sudoers.d/coto-telnet
 install -m 0644 *.socket *.service /etc/systemd/system/
@@ -72,7 +72,7 @@ install -d -m0750 -o coto-usage -g www-data /var/lib/coto-usage
 install -d -m0700 -o coto-meter -g www-data /var/lib/coto-meter
 systemctl daemon-reload
 systemctl enable --now linbpq.service coto-status.service
-systemctl enable --now coto-password.socket coto-telnet.socket coto-safari coto-profiles coto-radio coto-network
+systemctl enable --now coto-provision.socket coto-password.socket coto-telnet.socket coto-safari coto-profiles coto-radio coto-network
 systemctl enable --now coto-meter.service coto-usage.socket
 systemctl enable coto-web.service
 systemctl restart coto-web.service

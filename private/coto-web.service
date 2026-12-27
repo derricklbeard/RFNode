@@ -10,6 +10,6 @@ PrivateTmp=yes
 ProtectHome=yes
 NoNewPrivileges=yes
 IPAddressDeny=any
-IPAddressAllow=localhost 192.168.4.0/22 10.77.0.0/24
+IPAddressAllow=localhost 192.168.0.0/16 172.16.0.0/12 10.0.0.0/8
 [Install]
 WantedBy=multi-user.target

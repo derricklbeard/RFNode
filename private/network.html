@@ -12,7 +12,7 @@ small,p{color:#abc2cb}small,output{display:block;overflow-wrap:anywhere}summary{
 </style>
 <a href="/">← Dashboard</a>
 <h1>Network &amp; access</h1>
-<p>44Net / 44.27.141.173</p>
+<p id="provider-ip">Checking 44Net…</p>
 <fieldset><legend>Service status</legend><output id="live">Checking services…</output>
 <small>Remote management requires an approved device certificate and dashboard login. SSH is private. Network links do not enable radio transmission.</small>
 </fieldset>
@@ -34,7 +34,7 @@ small,p{color:#abc2cb}small,output{display:block;overflow-wrap:anywhere}summary{
 <label>Telnet · TCP 8010<select id="telnet"><option value="off">Off</option><option value="on">Approved accounts only</option></select></label>
 <small>Plain Telnet sends passwords and traffic in cleartext. Use unique packet passwords. <a href="/telnet-users">Manage accounts</a></small>
 <label>Public status · HTTP port 80<select id="public"><option value="off">Off</option><option value="on">Publish station identity and availability</option></select></label>
-<small>Read only, no login. <a id="open-status" href="http://44.27.141.173/" target="_blank" rel="noopener noreferrer">Open status page ↗</a></small>
+<small>Read only, no login. <a id="open-status" hidden target="_blank" rel="noopener noreferrer">Open status page ↗</a></small>
 <label>BPQ node map<select id="report"><option value="off">Off</option><option value="on">Send reports to G8BPQ</option></select></label>
 <small>Publishes the map location and comment selected in Station settings and LinBPQ node reports, which may include heard stations. Disabling stops future reports.</small>
 <h2>NET/ROM neighbors</h2>
@@ -61,9 +61,13 @@ const el=id=>document.getElementById(id),services=['telnet','public','report'];
 const statusLink=el('open-status');
 function updateStatusLink(){
  const theme=document.documentElement.dataset.theme||'Dead Air';
+ if(statusLink.hidden)return;
  statusLink.search='?theme='+encodeURIComponent(theme.toLowerCase().replaceAll(' ','-'));
 }
-updateStatusLink();
+fetch('/provision',{cache:'no-store'}).then(r=>r.json()).then(d=>{
+ document.getElementById('provider-ip').textContent=d.address?'44Net / '+d.address:'Local only';
+ if(d.address){statusLink.href='http://'+d.address+'/';statusLink.hidden=false;updateStatusLink()}
+}).catch(()=>document.getElementById('provider-ip').textContent='44Net status unavailable');
 new MutationObserver(updateStatusLink).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
 let token,dirty=false,busy=false;
 function peer(p={}){

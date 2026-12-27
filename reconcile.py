@@ -1,4 +1,4 @@
-import subprocess as sp, hashlib,io,tarfile,json,re,yaml,sys
+import os, subprocess as sp, hashlib,io,tarfile,json,re,yaml,sys
 from pathlib import Path as P
 import runtime_manifest as manifest,shlex
 from coto import packages
@@ -8,7 +8,7 @@ if sys.argv[1:] not in ([],['--live']):
 live_requested=sys.argv[1:]==['--live']
 def pi(cmd,data=None):
  if not live_requested:raise RuntimeError('Offline verification cannot access the node')
- return sp.check_output(['ssh.exe','-o','BatchMode=yes','-o','ConnectTimeout=6','-o','StrictHostKeyChecking=yes','-o','HostKeyAlias=coto.local','-o','UserKnownHostsFile=outputs/COTO-current-hosts','-i','outputs/COTO-login','coto@192.168.4.33',cmd],input=data)
+ return sp.check_output(['ssh.exe','-o','BatchMode=yes','-o','ConnectTimeout=6','-o','StrictHostKeyChecking=yes','-o','UserKnownHostsFile=outputs/COTO-current-hosts','-i','outputs/COTO-login','coto@'+os.environ['COTO_HOST'],cmd],input=data)
 def unpack(b):
  with tarfile.open(fileobj=io.BytesIO(b)) as t:
   entries=t.getmembers()
@@ -31,7 +31,9 @@ with PyFatFS(str(img),offset=8388608,read_only=True) as fs:
  assert 'dtoverlay=dwc2,dr_mode=host' in config[config.index('[all]')+1:]
  assert fs.exists('bcm2710-rpi-zero-2-w.dtb')
  b=fs.readbytes('coto.tgz')
- init=yaml.safe_load(fs.readtext('user-data'))['write_files'][0]['content'].encode()
+ cloud=yaml.safe_load(fs.readtext('user-data'))
+ assert all('ssh_authorized_keys' not in u for u in cloud['users'])
+ init=cloud['write_files'][0]['content'].encode()
  assert hashlib.sha256(b).hexdigest().encode() in init
  outer=unpack(b)
 inner=unpack(outer['private.tgz'])
@@ -41,14 +43,12 @@ assert b"run(*install_cmd,'-y')" in outer['build.py']
 assert b'APT::Update::Error-Mode=any' in outer['build.py']
 assert b'.coto-base-owner' in outer['build.py']
 assert b'python3 -B packages.py' in outer['install.sh']
-pages=('starting','setup','url','joining','joinfailed','offline','bench','clock','installing','retry','ready','failed')
+pages=('starting','url','joining','joinfailed','offline','bench','clock','installing','retry','ready','failed')
 assert outer.keys()==set(('build.py probe.py packages.py screen.py portal.py linkhealth.py link-logging.sh '
-    'pilinbpq64 bpq32.cfg UIUtil.cfg BUILD private.tgz pass install.sh coto-portal.service coto-install.service').split()) | {
-    page+'.raw' for page in pages} | {'glyph'+str(ord(c)) for c in '0123456789.'}
+    'pilinbpq64 bpq32.cfg UIUtil.cfg BUILD private.tgz display.py qr.zip install.sh coto-portal.service coto-install.service').split()) | {
+    page+'.raw' for page in pages}
 for page in pages:
  assert len(outer[page+'.raw'])==240*240*2,page
-for char in '0123456789.':
- assert len(outer['glyph'+str(ord(char))])==15*26*2,char
 assert hashlib.sha256(outer['pilinbpq64']).hexdigest().encode() in outer['build.py']
 # The port switches require the COTO host hooks and matching application numbers.
 for hook in (b'/run/coto-profiles/services',b'CotoReadServices',b'CotoPermits',b'CotoInput'):
@@ -100,7 +100,7 @@ for unit in inner['ip-services'].decode().split():
  paths[key]=f'/etc/systemd/system/{unit}.service.d/70-coto-traffic.conf'
  files[key]=inner['ip-accounting.conf']
 paths['coto-telnet.sudoers']='/etc/sudoers.d/coto-telnet'
-paths['pilinbpq64']='/opt/k6spx-coto/bench1/linbpq'
+paths['pilinbpq64']='/opt/coto-node/bench1/linbpq'
 paths['linkhealth.py']='/opt/coto/linkhealth.py'
 paths['link-logging.sh']='/opt/coto/link-logging.sh'
 paths['portal.py']='/opt/coto/portal.py'

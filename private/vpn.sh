@@ -17,7 +17,7 @@ MTU = 1280
 [Peer]
 PublicKey = $pub
 AllowedIPs = 10.77.0.1/32
-Endpoint = 44.27.141.173:51820
+Endpoint = 127.0.0.1:51820
 PersistentKeepalive = 25
 EOF
  cat >wg0.conf <<EOF

@@ -3,7 +3,7 @@ from pathlib import Path as P
 import hashlib, os, platform, re, shutil, subprocess as sp, sys, tempfile
 
 HERE = P(__file__).resolve().parent
-ROOT = P('/opt/k6spx-coto/bench1')
+ROOT = P('/opt/coto-node/bench1')
 SHA = '9774ac1278fd70f2b211b1a1063b43de410a50bea40b6d1b592421e0be194d63'
 def run(*args):
     print('+', *map(str,args), flush=True)

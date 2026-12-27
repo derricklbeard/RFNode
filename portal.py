@@ -12,6 +12,7 @@ ip='192.168.50.1'
 ap='COTO-SETUP'
 token=secrets.token_hex(24)
 new=None
+requested=None
 networks=[]
 
 def network_options(scan):
@@ -85,11 +86,15 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             return
         if not self.valid():return self.send_error(403)
+        nonce=secrets.token_hex(16)
         page="""<!doctype html><meta name=viewport content="width=device-width,initial-scale=1">
         <title>COTO Wi-Fi</title><style>body{font:18px system-ui;color:#e7f1f6;background:#102534;margin:10% auto;max-width:420px;padding:22px}small{color:#74e0c5;letter-spacing:2px}input,button{box-sizing:border-box;width:100%;padding:14px;border:0;border-radius:8px;font:inherit;margin:8px 0 20px}button{background:#74e0c5;color:#102534;font-weight:bold}</style>
         <small>COTO</small><h1>Connect to Wi-Fi</h1>
         <p>Use a 2.4 GHz WPA2 network. Your iPhone will disconnect while the node tries to join.</p>
         <form method=post action=/join><input type=hidden name=t value="""+token+""">
+        <label>Node hostname<input name=hostname required maxlength=63 value=""""+escape(socket.gethostname())+""""></label>
+        <small>Dashboard at <span id="preview">https://"""+escape(socket.gethostname())+""".local/</span>. Choose a unique name. Check the Pi for the final address.</small>
+        <script nonce="""+nonce+""">document.querySelector('[name=hostname]').oninput=e=>document.getElementById('preview').textContent='https://'+e.target.value.toLowerCase()+'.local/'</script>
         <label>Nearby Wi-Fi<select name=selected style="display:block;width:100%;padding:12px;font:inherit"><option value="">Choose a network</option>"""+''.join('<option value="'+escape(n,quote=True)+'">'+escape(n)+'</option>' for n in networks)+"""</select></label>
         <details><summary>Enter a hidden or unlisted network</summary><label>Network name<input name=ssid maxlength=32 autocapitalize=none autocorrect=off></label>
         <label><input style="width:auto" type=checkbox name=hidden value=yes> This network hides its name</label></details>
@@ -98,17 +103,22 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header('Content-Type','text/html; charset=utf-8')
         self.send_header('Cache-Control','no-store')
-        self.send_header('Content-Security-Policy',"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'")
+        self.send_header('Content-Security-Policy',"default-src 'none'; script-src 'nonce-"+nonce+"'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'")
         self.end_headers()
         self.wfile.write(page.encode())
     def do_POST(self):
-        global new
+        global new,requested
         if not self.valid() or self.path!='/join':return self.send_error(403)
         try:
             size=int(self.headers.get('Content-Length','0'))
             if not 0<size<=2048:raise ValueError()
             fields=parse_qs(self.rfile.read(size).decode())
             if fields['t'][0]!=token:raise ValueError()
+            requested=None
+            if 'hostname' in fields:
+                import re
+                requested=fields['hostname'][0].lower()
+                if not re.fullmatch('[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?',requested) or requested in ('localhost','localhost6','local') or requested.isdigit():raise ValueError()
             manual=fields.get('ssid',[''])[0]
             hidden=fields.get('hidden')==['yes']
             if hidden and not manual:raise ValueError()
@@ -120,7 +130,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header('Content-Type','text/plain')
         self.end_headers()
-        self.wfile.write(b'Joining Wi-Fi. Check the Pi screen for its address. If setup returns, reconnect and retry.')
+        url='https://'+(requested or socket.gethostname())+'.local/'
+        self.wfile.write(('Joining Wi-Fi. Requested dashboard '+url+' Check the Pi for its final name and address. If setup returns, reconnect and retry.').encode())
 def join(name,pw,hidden=False):
     import uuid
     uid=str(uuid.uuid4())
@@ -234,11 +245,16 @@ def setup():
             log('Selected Wi-Fi profile did not connect. Removed temporary profile.')
             show('joinfailed')
             time.sleep(6)
+        else:
+            if requested:Path('/opt/coto/requested-host').write_text(requested)
+            uid=nm('-g','GENERAL.CON-UUID','device','show','wlan0')
+            if uid:Path('/etc/coto-trusted-wifi').write_text(uid)
         new=None
     else:
         nm('-w','30','dev','connect','wlan0')
 def main():
-    global password
+    global password,ap
+    ap=Path("/opt/coto/setup-ssid").read_text().strip()
     os.chdir('/opt/coto')
     os.environ['LC_ALL']='C'
     password=Path('pass').read_text().strip()
@@ -256,6 +272,8 @@ def main():
     offline_shown=False
     while True:
         if not connected():
+            if DONE.exists() and not offline_shown:
+                s.run(['/usr/bin/python3','-IB','/usr/local/lib/coto/provision.py','guard'])
             if Path('/var/lib/coto-ready').exists() and not (btn and btn.is_held):
                 if not offline_shown:show('offline')
                 offline_shown=True
@@ -273,9 +291,14 @@ def main():
         prev=None
         while connected(address:=addr()):
             health.online(time.monotonic())
-            frame=(address,install_page())
+            stage=install_page()
+            frame=(address,stage,socket.gethostname(),Path('/etc/coto-web/password').exists())
             if prev!=frame:
-                show(*frame)
+                if stage=='ready' and (not prev or prev[:2]!=frame[:2]):
+                    if s.run(['/usr/bin/python3','-IB','/usr/local/lib/coto/provision.py','refresh']).returncode:
+                        time.sleep(5)
+                        continue
+                show(address,stage)
                 prev=frame
             if btn and btn.is_held:
                 health.clear()

@@ -1,6 +1,9 @@
 """Exact private payload for the offline image builder and verifier."""
 SOURCE=frozenset("""
 activate44.sh
+provision.py
+coto-provision.service
+coto-provision.socket
 ardop-LICENSE
 ardop.html
 bpq32.cfg

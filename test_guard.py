@@ -126,6 +126,10 @@ def main(node,peer,pid):
     run('nft','-c','-f',RULES)
     run('nft','-f',RULES)
     run('nft','list','counter','inet','coto_meter','wan_rx')
+    def configure():
+        for name,value in [('lan','192.168.4.0/22'),('node',LAN[0]),('provider',REMOTE[0]),('remote',REMOTE[0])]:
+            run('nft','add','element','inet','coto',name,'{',value,'}')
+    configure()
     rules=run('nft','list','table','inet','coto')
     if rules.count('policy drop;')!=2 or 'iifname "wg44" drop' not in rules:
         raise AssertionError('Missing default policy or 44Net activation prerequisite')
@@ -159,12 +163,17 @@ def main(node,peer,pid):
     check_bytes(30,32)  # IPv4 + UDP headers plus the two- and four-byte payloads
     load_meter(False)
     run('nft','-f',RULES)
+    configure()
     check_bytes(30,32)
     for port in (22,443):
         for pair in (LAN,PHONE):probe(pair,port,True)
         for pair in (CELL,AP,OTHER,V6,(LAN[0],CELL[1]),(AP[0],LAN[1]),(PHONE[0],'198.51.100.2')):
             probe(pair,port,False)
     for port in (53,80):probe(AP,port,True)
+    probe(LAN,80,True,target=18081)
+    for pair in (LAN,AP,CELL,REMOTE,PHONE,OTHER,V6):probe(pair,18081,False)
+    for pair in ((LAN[0],CELL[1]),(LAN[0],AP[1]),(CELL[0],LAN[1])):
+        probe(pair,80,False,target=18081)
     probe(AP,53,True,UDP)
     probe(AP,67,True,UDP,source=68)
     probe(AP,67,True,UDP,source=68,group='255.255.255.255')
@@ -198,8 +207,8 @@ def main(node,peer,pid):
         for pair in (LAN,PHONE,CELL):probe(pair,port,False,UDP)
     for port in (81,11093,*range(12000,12008)):probe(REMOTE,port,False,UDP)
     for port in (22,8008,8300,8514,8601,8707):probe(REMOTE,port,False)
-    for port in (80,8008,8010,8300,8514,8601,8707):probe(LAN,port,False)
-    for port in (80,8008,8010,8443,18010,18080):probe(PHONE,port,False)
+    for port in (8008,8010,8300,8514,8601,8707):probe(LAN,port,False)
+    for port in (8008,8010,8443,18010,18080):probe(PHONE,port,False)
     for pair in (REMOTE,LAN,PHONE,CELL,OTHER,V6):
         probe(pair,32123,False)
         probe(pair,32123,False,UDP)
@@ -219,6 +228,13 @@ def main(node,peer,pid):
             sender.sendall(b'ok')
             if conn.recv(2)!=b'ok':raise AssertionError('Session lost on reload')
             count+=1
+    # With no trusted address the empty sets must not grant access.
+    probe(LAN,443,False)
+    probe(REMOTE,51820,False,UDP)
+    run('nft','add','element','inet','coto','lan','{','172.20.10.0/24','}')
+    run('nft','add','element','inet','coto','node','{',CELL[0],'}')
+    probe(CELL,443,True)
+    probe(LAN,443,False)
     # Simulate NetworkManager enabling routing. Count a packet on both sides
     # of the forward hook so a missing route cannot masquerade as a drop.
     Path('/proc/sys/net/ipv4/ip_forward').write_text('1\n')

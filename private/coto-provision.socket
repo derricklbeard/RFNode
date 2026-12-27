@@ -1,0 +1,8 @@
+[Unit]
+Description=COTO provision preferences
+[Socket]
+ListenStream=/run/coto-provision.sock
+SocketMode=0660
+SocketGroup=www-data
+[Install]
+WantedBy=sockets.target

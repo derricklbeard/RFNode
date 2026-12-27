@@ -34,4 +34,4 @@ if __name__=='__main__':
     os.chown(directory,0,gid)
     result=subprocess.run(['/usr/bin/python3','/usr/local/lib/coto/safari.py','enroll',name],stdout=subprocess.PIPE,check=True)
     dest=publish(directory,name,gid,base64.b64decode(result.stdout.strip(),validate=True))
-    print('Open https://coto.local/enroll/'+dest.name+' in Safari on your home Wi-Fi within 10 minutes.')
+    print('Open https://'+os.uname().nodename+'.local/enroll/'+dest.name+' in Safari on your home Wi-Fi within 10 minutes.')

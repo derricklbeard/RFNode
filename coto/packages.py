@@ -3,7 +3,7 @@ from pathlib import Path
 import os, subprocess, tempfile
 
 QUERY=['dpkg-query','-W',r'-f=${db:Status-Status}\t${Package}\t${Architecture}\t${Version}\n']
-REQUIRED=set('direwolf alsa-utils wireguard-tools nftables libdbus-1-3 zlib1g nginx libfftw3-single3 libpulse0 socat iw'.split())
+REQUIRED=set('direwolf alsa-utils wireguard-tools nftables libdbus-1-3 zlib1g nginx libfftw3-single3 libpulse0 avahi-utils socat iw'.split())
 PATH=Path('/var/lib/coto-packages.tsv')
 
 def inventory(raw):

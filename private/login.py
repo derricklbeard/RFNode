@@ -79,7 +79,7 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__=='__main__':
     if sys.argv[1:]==['reset']:
-        change(None,''.join(secrets.choice('abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789') for _ in range(12)),starter=True)
+        change(None,''.join(secrets.choice('ABCDEFGHJKLMNPQRSTUVWXYZ23456789') for _ in range(16)),starter=True)
     elif len(sys.argv)==1:
         with socketserver.UnixStreamServer('',Handler,bind_and_activate=False) as server:
             server.socket.close()

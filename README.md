@@ -6,12 +6,13 @@ COTO is a Raspberry Pi OS Lite ARM64 station built around LinBPQ and Dire Wolf. 
 
 The private directory contains dashboard and node runtime source and installation defaults. The coto directory contains the base installer and configuration samples. Local station credentials, recovery snapshots, downloaded packages and images stay outside Git. The repository uses an allowlist in .gitignore. Add a rule for new source directories or top-level files when needed.
 
-The image tools currently expect this checkout to be named work, alongside an outputs directory. Run them from the parent directory. The image build requires Python with PyYAML, pyfatfs, Pillow and qrcode, and uses a Windows Consolas font. Supply the matching Build 29 inputs from a trusted local build workspace:
+The image tools currently expect this checkout to be named work, alongside an outputs directory. Run them from the parent directory. The image build requires Python 3.12 with PyYAML 6.0.4, pyfatfs 1.1.0, setuptools 80.10.2 and qrcode 8.2. No system font or Pillow is required. Supply the matching Build 29 inputs from a trusted local build workspace:
 
 - work/raw.img and work/boot.fat
 - work/bpq
 - work/private/ardopcf, mercury, scope_math.so, xara-arm64.tgz and html.zip
-- outputs/COTO-login.pub containing the deployment SSH public key
+
+Verify the binary inputs against BUILD_INPUTS.sha256 before building. No deployment key or prebuilt setup password is used.
 
 The themed pages, LinBPQ and Xara share the bundled Black Ops One font at
 /coto-relay.ttf. Both authenticated web servers allow browsers to cache it
@@ -22,11 +23,33 @@ With those inputs in place, run python work/make.py --reconcile to build and
 verify the image offline. The script writes the image and checksum to outputs.
 Run python work/reconcile.py to verify an existing image offline. Only the
 separate python work/reconcile.py --live command contacts the existing node
-over SSH and updates its release record after a successful comparison.
+over SSH and updates its release record after a successful comparison. It requires COTO_HOST, a separately authorized operator key and a verified known-hosts file.
 
 The upstream Xara checkout is maintained separately. To recover the local source modifications, check out commit d4c1ef74196a3e563f07faf44bceb762f8032ea2 from https://github.com/NR5P/xara and apply patches/xara-d4c1ef7.patch from that checkout using git apply. The packaged ARM64 modem binaries are local build inputs.
 
 ## First boot
+
+Use only a trusted release. Compare the download SHA-256 before flashing.
+For local builds, run the following commands from the checkout's parent after supplying the local inputs.
+
+```sh
+mkdir -p outputs
+(cd work && sha256sum -c BUILD_INPUTS.sha256)
+python work/make.py --reconcile
+```
+
+The image uses UTC and the US Wi-Fi regulatory setting. Configure the appropriate regulatory domain before operating elsewhere.
+First boot generates a unique setup network, password and hostname. Scan the screen QR, connect to a 2.4 GHz WPA2 network and choose a single hostname. Check the final HTTPS URLs on the Pi. If the chosen name conflicts, use the displayed address and choose a new name in Station settings. Hold B for five seconds to repeat Wi-Fi setup. The default release has no SSH login key.
+
+On the trusted LAN download the public CA at `http://<displayed-ip>/COTO-local.cer`. Verify the **entire** SHA-256 fingerprint against the Pi screen before trusting it. Use the displayed HTTPS URL and username `coto`. The initial password appears on the screen until changed. Keep physical access private and change it immediately. Set the station callsign and grid before enabling radios.
+
+The root-only local signing key stays on the Pi so DHCP changes and renames can retain browser trust. Recovery on a personalized installation keeps that installation's hostname, Wi-Fi trust and local CA. A freshly imaged node needs new trust verification. Do not publish a used card, a backup, or the issuer key.
+
+### Optional 44Net
+
+Station settings starts in Local only mode. Use Register / Manage to obtain a provider assignment, then enter the assigned address and import the matching WireGuard configuration. An ISP address is not a 44Net assignment. Supported input is one IPv4 assignment and one numeric IPv4 endpoint, a private key, peer public key and default AllowedIPs. The importer tolerates a link-local IPv6 address and IPv6 default, ignores DNS and uses IPv4 policy routing. Hooks and additional routes are rejected.
+
+Apply / Reconnect checks a recent handshake, the interface address and the selected policy route. An unsuccessful change attempts to restore the prior configuration. Test connection does not probe external services. Public status, Telnet, map reporting and peers remain separate settings. Remote administration needs explicit opt-in and separately enrolled credentials. Reimport the phone profile after replacing its endpoint. Use local HTTPS when disabling or changing a tunnel. No provider credentials belong in Git.
 
 The builder verifies the private directory against `runtime_manifest.py`
 before generating assets. Keep backups and extra service files outside
@@ -102,11 +125,11 @@ do not use a network exception.
 | Ingress | Allowed use |
 | --- | --- |
 | Loopback | Local LinBPQ, modem, map and proxy connections |
-| wlan0 on 192.168.4.0/22 | SSH and HTTPS with both endpoints on the trusted subnet, plus IPv4 mDNS |
+| wlan0 on the provisioned private subnet | SSH and HTTPS with both endpoints on the trusted subnet, IPv4 mDNS and an HTTP redirect to the HTTPS dashboard |
 | wlan0 on the setup AP | DHCP broadcasts and renewals, DNS and HTTP at 192.168.50.1 |
 | wlan0 uplink | DHCP, IPv6 discovery, multicast membership, network errors and replies to outbound traffic. No extra cellular admin ports |
 | wg0 | SSH and HTTPS from 10.77.0.0/24 to 10.77.0.1 |
-| wg44 at 44.27.141.173 | Public HTTP 80, approved Telnet 8010, certificate-protected HTTPS 443 via redirects, AXUDP 10093/UDP and phone VPN 51820/UDP |
+| wg44 at the assigned address | Public HTTP 80, approved Telnet 8010, certificate-protected HTTPS 443 via redirects, AXUDP 10093/UDP and phone VPN 51820/UDP |
 
 Public status, Telnet and AXUDP still depend on service settings and approved
 accounts or peers. Direct connections to the redirect targets are denied.
@@ -127,6 +150,12 @@ or using station credentials. Include private/meter.py and private/ip-services
 alongside private/guard.nft to test uplink byte counts across rule reloads.
 
 ## Browser access
+
+On trusted home Wi-Fi, entering the displayed .local name or the Pi's current IPv4 address
+in a browser redirects HTTP to the HTTPS dashboard. The redirect drops
+paths and queries and accepts only GET and HEAD. Setup hotspot HTTP and
+public 44Net status use separate listeners. A new image generates a new
+local certificate authority, which a browser may need to trust separately.
 
 The local dashboard uses HTTP Basic authentication over HTTPS. Remote access
 also requires a trusted client certificate whose serial is on the enrollment

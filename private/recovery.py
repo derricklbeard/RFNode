@@ -2,7 +2,7 @@
 from pathlib import Path
 import sys
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-import station,network
+import station,network,provision
 import argparse,base64,datetime,hmac,io,json,os,re,shutil,subprocess,tarfile,tempfile
 import login,meter,radios,telnet_users,safari
 WEB='etc/coto-web/'
@@ -176,14 +176,17 @@ def validate_tunnels(data,lib):
     # Compare with the installed provisioning templates. Never execute archive hooks.
     def lines(text):
         return [line.strip() for line in text.splitlines() if line.strip()]
-    templates={'wg0.conf':'vpn.sh','coto-phone.conf':'vpn.sh','wg44.conf':'activate44.sh'}
+    addr='127.0.0.1'
+    if WG+'wg44.conf' in data:
+        addr=provision.validated(data[WG+'wg44.conf'],lib)['addr']
+    templates={'wg0.conf':'vpn.sh','coto-phone.conf':'vpn.sh'}
     keys={}
     for name,script in templates.items():
         if WG+name not in data:continue
         source=(lib/script).read_text()
         template=source.split(name+' <<EOF\n',1)[1].split('\nEOF',1)[0]
         actual=data[WG+name].decode('ascii')
-        expected=lines(template)
+        expected=lines(template.replace("127.0.0.1:51820",addr+":51820"))
         supplied=lines(actual)
         require(len(supplied)==len(expected),'Invalid '+name)
         keys[name]={}
@@ -214,7 +217,7 @@ def rebuild_apps(data,root):
 def run(*args):
     subprocess.run(args,check=True)
 
-def validate_tls(stage):
+def validate_tls(stage,addr):
     def openssl(*args):
         return subprocess.check_output(['openssl',*map(str,args)],stdin=subprocess.DEVNULL,timeout=10)
     local=stage/WEB
@@ -228,8 +231,11 @@ def validate_tls(stage):
         require(key==cert,'Mismatched browser certificate and key')
     require(openssl('pkey','-in',local/'key.pem','-pubout')==
             openssl('x509','-in',local/'cert.pem','-noout','-pubkey'),'Mismatched dashboard key')
-    openssl('verify','-CAfile',ca,'-verify_hostname','coto.local',local/'cert.pem')
-    openssl('verify','-CAfile',server/'ca.pem','-verify_ip',network.IP,server/'leaf.pem')
+    san=openssl('x509','-in',local/'cert.pem','-noout','-ext','subjectAltName')
+    match=re.search(rb'DNS:([a-zA-Z0-9-]+)\.local(?:,|\s|$)',san)
+    require(match,'Missing local dashboard name')
+    openssl('verify','-CAfile',ca,'-verify_hostname',provision.hostname(match[1].decode())+'.local',local/'cert.pem')
+    openssl('verify','-CAfile',server/'ca.pem','-verify_ip',addr,server/'leaf.pem')
     openssl('verify','-CAfile',client/'ca.pem',client/'ca.pem')
 
 def preflight(raw,root,keep_password=False):
@@ -240,6 +246,10 @@ def preflight(raw,root,keep_password=False):
     managed=[line for line in data[BPQ].splitlines() if not re.match(rb'(?i)^\s*USER\s*=',line)]
     require(managed==expected.splitlines(),'Unexpected LinBPQ configuration')
     validate_tunnels(data,lib)
+    addr=provision.validated(data[WG+'wg44.conf'],lib)['addr'] if WG+'wg44.conf' in data else '127.0.0.1'
+    if addr!='127.0.0.1':
+        data['etc/coto-address']=(addr+'\n').encode()
+    data[SAF+'public.inc']=provision.public_include(addr)
     rebuild_apps(data,root)
     with tempfile.TemporaryDirectory() as tmp:
         stage=Path(tmp)
@@ -248,7 +258,9 @@ def preflight(raw,root,keep_password=False):
             dest.parent.mkdir(parents=True,exist_ok=True)
             dest.touch()
         apply(data,stage,data.keys())
-        validate_tls(stage)
+        validate_tls(stage,addr)
+        for item,body in zip(('local.inc','redirect.inc'),provision.includes('restore','192.0.2.17')):
+            (stage/WEB/item).write_bytes(body)
         for cfg in CONFIGS:
             text=(lib/cfg).read_text(encoding='utf8')
             for folder in (WEB,SAF):
@@ -277,7 +289,7 @@ def apply(data,root,targets):
                     ref=(root/BPQ if name in APPS else path).stat()
                     os.fchown(f.fileno(),ref.st_uid,ref.st_gid)
                     os.fchmod(f.fileno(),0o640)
-                elif name==PUBLIC_CA:
+                elif name in (PUBLIC_CA,'etc/coto-address'):
                     os.fchmod(f.fileno(),0o644)
                 f.flush()
                 os.fsync(f.fileno())
@@ -310,12 +322,17 @@ def active_jobs():
 
 def recover(raw,root,action,keep_password=False):
     require(action in ('check','restore'),'Unknown recovery operation')
-    targets=FILES|APPS|{PUBLIC_CA}
+    targets=FILES|APPS|{PUBLIC_CA,'etc/coto-address',SAF+'public.inc'}
     if keep_password:targets-=CREDENTIALS
     if action=='restore':
         require((root/'var/lib/coto-done').exists(),'Complete setup first.')
         require(not (root/WG/'wg44.conf').exists(),'Restore only on a fresh installation.')
     data=preflight(raw,root,keep_password)
+    # A personalized installation owns its local CA and trusted LAN identity.
+    if (root/WEB/'issuer.key').exists():
+        for item in [PUBLIC_CA,WEB+'cert.pem',WEB+'key.pem',WEB+'local-ca.der']:
+            targets.discard(item)
+            data.pop(item,None)
     if action=='check':
         print('Isolated recovery test passed.')
         return
@@ -336,6 +353,7 @@ def recover(raw,root,action,keep_password=False):
         enabling=False
         try:
             apply(data,root,targets)
+            run("systemctl","reload","coto-guard")
             for cfg in CONFIGS:run('nginx','-t','-c',str(root/LIB/cfg))
             starting=True
             run('systemctl','start',*[s for s in JOBS if not s.endswith('.service')])
@@ -347,6 +365,7 @@ def recover(raw,root,action,keep_password=False):
                 if enabling:run('systemctl','disable','--now','wg-quick@wg44')
                 if starting:run('systemctl','stop',*JOBS)
                 apply({n:(backup/n).read_bytes() for n in targets if (backup/n).exists()},root,targets)
+                run("systemctl","reload","coto-guard")
             except Exception as rollback:
                 error.add_note(f'Rollback failed. Backup at {backup}: {rollback}')
             raise

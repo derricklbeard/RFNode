@@ -33,12 +33,13 @@ else:
     stage=sys.argv[2] if len(sys.argv)>2 else ('ready' if Path('/var/lib/coto-done').exists() else 'bench')
     if stage not in ('bench','clock','installing','retry','ready'):raise ValueError('Unknown installation stage')
     data=bytearray(Path(stage+'.raw').read_bytes())
-    x=(240-len(page)*15)//2
-    for char in page:
-        g=Path('glyph'+str(ord(char))).read_bytes()
-        for y in range(26):
-            pos=((102+y)*240+x)*2
-            data[pos:pos+30]=g[y*30:y*30+30]
-        x+=15
+    from display import text,ready
+    text(data,99,page,2)
+    if stage=='ready':
+        import socket,hashlib
+        starter=Path('/etc/coto-web/password')
+        cert=Path('/etc/coto-web/local-ca.der')
+        ready(data,'https://'+socket.gethostname()+'.local',starter.read_text().strip() if starter.exists() else '',
+              hashlib.sha256(cert.read_bytes()).hexdigest() if cert.exists() else '')
 write(0x2c,data)
 spi.close()

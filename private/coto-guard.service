@@ -8,8 +8,8 @@ Conflicts=shutdown.target
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/usr/sbin/nft -f /usr/local/lib/coto/guard.nft
-ExecReload=/usr/sbin/nft -f /usr/local/lib/coto/guard.nft
+ExecStart=/usr/bin/python3 -IB /usr/local/lib/coto/provision.py guard
+ExecReload=/usr/bin/python3 -IB /usr/local/lib/coto/provision.py guard
 [Install]
 WantedBy=multi-user.target
 RequiredBy=ssh.service

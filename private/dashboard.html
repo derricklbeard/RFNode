@@ -175,6 +175,28 @@ textarea{font:16px monospace;display:block;width:100%;box-sizing:border-box;resi
 <ol id="link-events" style="padding-left:22px;line-height:1.6;overflow-wrap:anywhere"></ol>
 </details>
 <details id="station"><summary>Station settings</summary>
+<section id="node-access">
+<h3>Local access</h3>
+<p id="local-urls">Loading addresses…</p>
+<label>Hostname<input id="local-host" maxlength="63" autocapitalize="none" spellcheck="false"></label>
+<p id="local-preview"></p>
+<small>Use letters, numbers and interior hyphens. Choose a name unique on your Wi-Fi. Keep the numeric URL for recovery. The callsign is independent.</small>
+<button type="button" id="rename-node">Change hostname</button>
+<h3>Public IP / 44Net</h3>
+<p id="public-mode">Checking configuration…</p>
+<p>Local only is the default. 44Net Connect provides a routed address over WireGuard. You do not need a public ISP address. Use the assigned 44Net IP here. An ISP address requires separate router configuration.</p>
+<p><a href="https://www.ardc.net/44net/" rel="noopener noreferrer" target="_blank">ARDC</a> ·
+<a href="https://portal.ampr.org/" rel="noopener noreferrer" target="_blank">44Net Portal</a> ·
+<a href="https://connect.44net.cloud/" rel="noopener noreferrer" target="_blank">Register / Manage at 44Net Connect ↗</a></p>
+<label>Assigned IPv4 address<input id="public-ip" maxlength="15" autocomplete="off"></label>
+<label>WireGuard configuration file<input type="file" id="peer-file" accept=".conf,.txt"></label>
+<small>Use a single peer with a numeric IPv4 endpoint. COTO manages routing and ignores provider DNS and IPv6. Import a matching file to add or replace an address. Leave empty to reconnect. Public services have separate controls in Network &amp; access.</small>
+<label><input type="checkbox" id="remote-admin"> Allow enrolled Safari clients and the phone VPN over 44Net</label>
+<button type="button" id="connect-44">Apply / Reconnect</button>
+<button type="button" id="test-44">Test connection</button>
+<button type="button" id="disable-44">Use local only</button>
+<p id="access-result" role="status"></p>
+</section>
 <form id="station-form" method="post" autocomplete="off">
 <p>Shared by all radio profiles. Each service needs its own SSID and alias.</p>
 <fieldset disabled id="station-fields" style="border:0;padding:0;margin:0;min-width:0">
@@ -743,4 +765,49 @@ el('change-login').addEventListener('submit',async event=>{
  }catch{put('pass-result','Unable to confirm the change. Reload and sign in again.')}
  finally{button.disabled=false}
 })
+
+;(()=>{
+ const get=id=>document.getElementById(id),host=get('local-host'),ip=get('public-ip'),file=get('peer-file');
+ const out=get('access-result'),admin=get('remote-admin');
+ let state,busy=false;
+ function preview(){get('local-preview').textContent='https://'+host.value.toLowerCase()+'.local/'}
+ host.oninput=preview;
+ function lock(value){
+  busy=value;
+  for(const control of get('node-access').querySelectorAll('input,button'))control.disabled=value||!state;
+ }
+ async function request(action){
+  if(busy)return;
+  const name=host.value.toLowerCase(),address=ip.value.trim();
+  if(action==='rename'&&!confirm('Switch to https://'+name+'.local/ ? Keep https://'+state.lan+'/ for recovery.'))return;
+  if(['apply','disable'].includes(action)&&!confirm('This may disconnect remote sessions. Keep https://'+state.lan+'/ available. Continue?'))return;
+  lock(true);
+  out.textContent=action?'Checking settings…':'';
+  try{
+   const data={action,version:state?.version};
+   if(action==='rename')Object.assign(data,{hostname:name,lan:state.lan});
+   if(action==='apply'){
+    const selected=file.files[0];
+    if(selected?.size>8192)throw Error('Configuration is too large.');
+    Object.assign(data,{address,admin:admin.checked,config:selected?await selected.text():''});
+   }
+   const response=await fetch('/provision',action?{method:'POST',headers:{'Content-Type':'application/json','X-COTO-Action':'provision'},body:JSON.stringify(data)}:{cache:'no-store'});
+   const result=await response.json();
+   if(!response.ok)throw Error(result.error);
+   state=result;
+   host.value=result.hostname;preview();
+   ip.value=result.address;admin.checked=result.admin;
+   get('local-urls').textContent='https://'+result.hostname+'.local/ · https://'+result.lan+'/';
+   get('public-mode').textContent=result.address?'Configured 44Net address · '+result.address:'Local only';
+   if(result.checks){
+    const c=result.checks,mark=v=>v?'confirmed':'unconfirmed';
+    out.textContent='Handshake '+mark(c.handshake)+' · Address '+mark(c.address)+' · Routing '+mark(c.routing)+' · External reachability '+c.external;
+   }else out.textContent=result.conflict?'Requested name is in use. Choose a different name.':action?'Settings applied. Use the URLs above.':'';
+  }catch(e){out.textContent=e.message+' Reload to check the current settings.'}
+  finally{file.value='';lock(false)}
+ }
+ for(const [id,action] of Object.entries({'rename-node':'rename','connect-44':'apply','disable-44':'disable','test-44':'test'}))get(id).onclick=()=>request(action);
+ get('station').addEventListener('toggle',()=>{if(get('station').open&&!state)request()});
+ if(get('station').open)request();
+})();
 </script></html>

@@ -52,7 +52,7 @@ def initialize():
             with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
                 stage=Path(tmp)/name
                 stage.mkdir()
-                authority(stage,'K6SPX COTO '+name+' CA')
+                authority(stage,'COTO '+name+' CA '+secrets.token_hex(8))
                 stage.rename(d)
     srv=ROOT/'server'
     if not (srv/'leaf.pem').exists():

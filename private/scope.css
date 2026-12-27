@@ -84,7 +84,10 @@ body.dw #guides{height:100%}
 .wf.off .waterfallControls{display:none}
 body:not(.dw) .waterfallScale i{background:linear-gradient(90deg,#000,#000078 22%,#0078dc 45%,#00dcc8 62%,#f0e600 75%,#ff4600 88%,#fff)}
 
-/* Full-width state above the audio meters on the Xara monitor. */
+/* Keep Xara's link details below the shared audio and spectrum controls. */
+main>.scopeTools{grid-column:1/-1}
+main>.scopeTools a{color:var(--accent)}
+#xPassband{font-size:13px;color:var(--dim)}
 body:has(.monitorHead):not(.dw) main>.link,
 body:has(.monitorHead):not(.dw) main>.audio{grid-column:1/-1}
 body:has(.monitorHead):not(.dw) .link .tiles{grid-template-columns:repeat(7,minmax(0,1fr))}

@@ -41,7 +41,7 @@ assert b"run(*install_cmd,'-y')" in outer['build.py']
 assert b'APT::Update::Error-Mode=any' in outer['build.py']
 assert b'.coto-base-owner' in outer['build.py']
 assert b'python3 -B packages.py' in outer['install.sh']
-pages=('starting','setup','url','joining','offline','bench','clock','installing','retry','ready','failed')
+pages=('starting','setup','url','joining','joinfailed','offline','bench','clock','installing','retry','ready','failed')
 assert outer.keys()==set(('build.py probe.py packages.py screen.py portal.py linkhealth.py link-logging.sh '
     'pilinbpq64 bpq32.cfg UIUtil.cfg BUILD private.tgz pass install.sh coto-portal.service coto-install.service').split()) | {
     page+'.raw' for page in pages} | {'glyph'+str(ord(c)) for c in '0123456789.'}
@@ -124,8 +124,11 @@ sys.path.insert(0,'work/private')
 import station
 assert outer['UIUtil.cfg']==station.initial_ui(fresh)
 assert station.render_ui(outer['UIUtil.cfg'],station.settings(fresh))==outer['UIUtil.cfg']
+assert fresh['station']['call']=='N0CALL' and not fresh['enabled'] and not fresh['assigned']
+assert all(p['setup'] and p['rx_only'] and not (p['audio'] or p['serial'] or p['frequency'])
+           for p in fresh['profiles'].values() if p['mode']=='audio')
 assert fresh['station']['latitude']==fresh['station']['longitude']==''
-assert fresh['station']['map_source']=='grid' and b'LOCATOR=DM13en' in inner['bpq32.cfg']
+assert fresh['station']['map_source']=='grid' and b'LOCATOR=AA00aa' in inner['bpq32.cfg']
 assert b'Use My Location' in dash and b'map_precision' in dash
 import themes
 assert inner['coto-relay.ttf']==themes.font_path.read_bytes()
@@ -156,7 +159,7 @@ assert state['station']==station.identity(state['station'])
 assert b'coto.bpq.appearance' in inner['dashboard.html'] and b'coto.bpq.appearance' in inner['coto-bpq.js']
 assert dash.count(b'id="coto-theme"')==1 and b'id="coto-theme"' in dash.split(b'</header>')[0]
 assert state['station']['sysop']==''
-assert pi("sudo grep -E '^  (BBSName|SYSOPCall) =' /var/lib/linbpq/linmail.cfg").count(b'K6SPX')==2
+assert pi("sudo grep -E '^  (BBSName|SYSOPCall) =' /var/lib/linbpq/linmail.cfg").count(b'N0CALL')==2
 assert b'ApplNum = 2;' in pi("sudo grep ApplNum /var/lib/linbpq/chatconfig.cfg")
 ui=pi('sudo cat /var/lib/linbpq/UIUtil.cfg')
 assert station.render_ui(ui,station.settings(state))==ui

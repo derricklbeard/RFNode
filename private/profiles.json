@@ -10,13 +10,13 @@
       "mode": "audio",
       "band": "VHF",
       "baud": 1200,
-      "audio": "Device",
+      "audio": "",
       "ptt": "RTS",
       "rx_channel": "left",
-      "serial": "/dev/serial/by-id/usb-Silicon_Labs_CP2105_Dual_USB_to_UART_Bridge_Controller_01AE3359-if01-port0",
+      "serial": "",
       "interface": "internal",
       "rx_only": true,
-      "frequency": "145.050",
+      "frequency": "",
       "model": "FTX-1",
       "txdelay": 300,
       "persist": 63,
@@ -27,17 +27,18 @@
       "beacon_to": "BEACON",
       "beacon_path": "",
       "beacon_override": "",
-      "rf_port": 6
+      "rf_port": 6,
+      "setup": true
     },
     "FTX-1 HF": {
       "name": "FTX-1 HF",
       "mode": "audio",
       "band": "HF",
       "baud": 300,
-      "audio": "Device",
+      "audio": "",
       "ptt": "RTS",
       "rx_only": true,
-      "serial": "/dev/serial/by-id/usb-Silicon_Labs_CP2105_Dual_USB_to_UART_Bridge_Controller_01AE3359-if01-port0",
+      "serial": "",
       "rx_channel": "mono",
       "interface": "internal",
       "frequency": "",
@@ -51,7 +52,8 @@
       "beacon_to": "BEACON",
       "beacon_path": "",
       "beacon_override": "",
-      "rf_port": 5
+      "rf_port": 5,
+      "setup": true
     },
     "FTM-500 VHF DigiRig": {
       "name": "FTM-500 VHF DigiRig",
@@ -65,7 +67,7 @@
       "rx_channel": "mono",
       "interface": "digirig",
       "rx_only": true,
-      "frequency": "145.050",
+      "frequency": "",
       "model": "FTM-500",
       "txdelay": 300,
       "persist": 63,
@@ -141,8 +143,8 @@
     }
   },
   "station": {
-    "call": "K6SPX",
-    "grid": "DM13en",
+    "call": "N0CALL",
+    "grid": "AA00aa",
     "sysop": "",
     "node_ssid": 7,
     "node_alias": "COTO",
@@ -150,7 +152,7 @@
     "bbs_alias": "COTBBS",
     "chat_ssid": 4,
     "chat_alias": "COTCHT",
-    "beacon_message": "{node_alias} - {node} | Coto de Caza, CA | {grid}\nNode {node} | BBS {bbs} | CHAT {chat}\nEnter ? for help",
+    "beacon_message": "{node_alias} - {node} | {grid}\nNode {node} | BBS {bbs} | CHAT {chat}\nEnter ? for help",
     "xara_registered_call": "",
     "port_format_1": "auto",
     "port_name_1": "VARA HF",
@@ -190,8 +192,5 @@
     "peers": []
   },
   "enabled": [],
-  "assigned": {
-    "6": "FTX-1 VHF",
-    "5": "FTX-1 HF"
-  }
+  "assigned": {}
 }

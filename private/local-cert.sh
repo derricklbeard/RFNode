@@ -8,8 +8,9 @@ if [ ! -s local-ca.der ]; then
     test "$ip" != 192.168.50.1
     tmp=$(mktemp -d /run/coto-local.XXXXXX)
     trap 'rm -f "$tmp"/*; rmdir "$tmp"' EXIT
+    issuer=$(openssl rand -hex 8)
     openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 730 \
-        -keyout "$tmp/ca.key" -out "$tmp/ca.pem" -subj '/CN=K6SPX COTO Local Dashboard CA' \
+        -keyout "$tmp/ca.key" -out "$tmp/ca.pem" -subj "/CN=COTO Local Dashboard CA $issuer" \
         -addext 'basicConstraints=critical,CA:TRUE,pathlen:0' -addext 'keyUsage=critical,keyCertSign,cRLSign'
     openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
         -keyout "$tmp/key.pem" -subj /CN=coto.local -out "$tmp/site.csr"

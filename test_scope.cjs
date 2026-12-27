@@ -109,7 +109,7 @@ function checkMeters(){
   const conf=fs.readFileSync(__dirname+'/private/'+route+'.conf','utf8');
   const [,needle,hook]=conf.match(/sub_filter '([^']+)' '([^']+window\.cotoMeter[^']+)';/);
   const body=fs.existsSync(native)?fs.readFileSync(native,'utf8'):
-   'function meter(id) { return (m) => { el.querySelector(".fill").style.clipPath = "rms"; }; }';
+   'function meter(id) { return (m) => { el.querySelector(".fill").style.clipPath = "rms"; };\n}';
   assert.equal(body.split(needle).length,2);
   const nodes={},make=(tag,text)=>({style:{},classList:{toggle(){},remove(){}},append(){},setAttribute(){},textContent:text});
   const el=id=>nodes[id]??=make();

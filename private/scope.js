@@ -223,13 +223,19 @@ function clearWaterfall(){
  canvas.getContext('2d').clearRect(0,0,canvas.width,canvas.height);
 }
 const landing=el('finding');
-if(dw)mountMeters(el('audioPeaks'));
+if(dw||landing)mountMeters(el('audioPeaks'));
 if(!dw&&!landing){
  const wf=document.querySelector('.wf');
  if(!wf)return;
  const tools=make('div'),label=make('label','Radio port '),sel=make('select');
  sel.id='scopePorts';tools.className='scopeTools';
- label.append(sel);const rangeLabel=make('span');rangeLabel.id='xPassband';tools.append(label,rangeLabel);wf.querySelector('#wf-wrap').before(tools);
+ const audio=document.querySelector('main>.audio'),link=make('a','Communication ports ↗');
+ link.href='/communication-ports';link.target='_blank';link.rel='noopener';
+ label.append(sel);tools.append(label,link);audio.before(tools);
+ audio.prepend(make('h2','Audio levels'));
+ const rangeLabel=make('span');rangeLabel.id='xPassband';
+ wf.querySelector('h2').after(rangeLabel);
+ wf.after(document.querySelector('main>.link'));
  const spec=make('canvas'),title=make('h2','Audio spectrum');
  spec.id='spectrum';title.className='scopeTitle';
  const nativeAxis=el('wf-axis'),axis=make('div');
@@ -269,10 +275,16 @@ if(!dw&&!landing){
   graph(guides,span,modeGuides(edges));
  };
 }
-if(!landing)initSpectrum();
+initSpectrum();
+if(landing){
+ el('axis').classList.add('frequencyAxis');
+ frequencyAxis(el('axis'),3000);
+ waterfallControls(el('axis'));
+ graph(el('guides'),3000,[]);
+}
 const ports=el('scopePorts');
 let fastRate=false;
-if(ports&&!landing){
+if(ports){
  const rate=make('select'),label=make('label','Refresh rate ');
  rate.id='scopeRate';
  rate.add(new Option(dw?'Standard · 10 fps':'Standard · 11.7 fps','standard'));
@@ -286,7 +298,8 @@ if(ports&&!landing){
   if(dw&&run)select();
   if(!dw)document.dispatchEvent(new Event('cotoScopeRate'));
  };
- fetch('/scope-rates.json',{cache:'no-store',signal:AbortSignal.timeout(3000)})
+ rate.disabled=!!landing;
+ if(!landing)fetch('/scope-rates.json',{cache:'no-store',signal:AbortSignal.timeout(3000)})
   .then(r=>r.ok?r.json():null)
   .then(r=>{rate.options[1].disabled=r?.fast!==1})
   .catch(()=>{});
@@ -459,7 +472,7 @@ function applyRadios(data){
  if(!dw&&chosen&&chosen.rf_port!==current){
   location.replace('/xara/'+chosen.rf_port+'/');return;
  }
- if(landing){landing.textContent='No VARA ports are active. Activate a VARA HF or VARA FM profile in Communication ports.';return}
+ if(landing){landing.textContent='Activate a VARA HF or VARA FM profile in Communication ports, then refresh.';return}
  if(!dw&&!chosen){location.replace('/xara/');return}
  const next=JSON.stringify(list.map(p=>[p.rf_port,p.name,p.baud,p.bandwidth]));
  radioData=data;

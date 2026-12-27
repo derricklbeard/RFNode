@@ -1,10 +1,19 @@
 <!doctype html>
-<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Xara Monitor · COTO</title>
-<link rel="stylesheet" href="/scope.css?v=29-monitor3">
-<script data-xara src="/coto-bpq.js?v=29-signout"></script>
-<body class="dw"><div class="monitorHead"><a href="/">← COTO Dashboard</a><h1>Xara Monitor</h1></div>
-<main><section class="card"><p id="finding" role="status">Checking active VARA ports…</p>
-<select id="scopePorts" hidden aria-label="Radio port"></select>
-<a href="/communication-ports" target="_blank" rel="noopener">Communication ports ↗</a></section></main>
-<script src="/scope.js?v=29-monitor3"></script></body></html>
+<link rel="stylesheet" href="/scope.css?v=29-peaks">
+<script data-xara src="/coto-bpq.js?v=29"></script>
+<body class="dw">
+<div class="monitorHead"><a href="/">← COTO Dashboard</a><h1>Xara Monitor</h1></div><header><div id="conn" role="status">Offline</div></header>
+<main>
+<div class="tools"><label>Radio port <select id="scopePorts" disabled><option value="">No active ports</option></select></label><a href="/communication-ports" target="_blank" rel="noopener">Communication ports ↗</a></div>
+<section class="card"><div class="tools"><h2>Audio levels</h2><span id="finding" role="status">Checking active VARA ports…</span></div>
+<div id="audioPeaks"></div>
+</section>
+<section class="card wf">
+<div class="tools"><h2>Waterfall</h2><span id="markers"></span></div>
+<div id="plot"><canvas id="wf" width="512" height="320" aria-label="Audio history, newest at top"></canvas><canvas id="guides"></canvas></div>
+<div id="axis"></div>
+<h2 id="spectrumTitle">Audio spectrum</h2><canvas id="spectrum"></canvas>
+</section>
+</main><script src="/scope.js?v=29-peaks"></script></body></html>

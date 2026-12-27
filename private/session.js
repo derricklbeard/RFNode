@@ -16,7 +16,7 @@
   const button=document.getElementById('sign-out');
   if(!button)return;
   button.onclick=async()=>{
-   if(!confirm('Leave COTO tabs at this address and clear browser login data? Stop Tune first. Close all private windows or quit the browser afterward to clear any saved session. Other addresses and devices stay connected.'))return;
+   if(!confirm('Stop Tune first. Sign out and blank all COTO tabs at this address? Your browser may still reuse your login. Close all private windows or quit the browser to finish. Other addresses and devices stay connected.'))return;
    button.disabled=true;
    try{
     const response=await fetch('/logout',{method:'POST',headers:{'X-COTO-Action':'logout'},

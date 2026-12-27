@@ -120,6 +120,30 @@ class BrowserAccess(unittest.TestCase):
         self.allow=self.root/'allowed.map'
         self.allow.write_bytes(b'')
 
+    @unittest.skipUnless(shutil.which('sh'),'Requires a POSIX shell')
+    def test_local_issuer_is_unique_and_survives_restart(self):
+        script=(SRC/'local-cert.sh').read_text()
+        script=script.replace('cd /etc/coto-web','').replace('/run/coto-local.', './coto-local.')
+        script=script.replace('/usr/local/lib/coto/COTO-local.cer','COTO-local.cer')
+        script=re.sub(r'(?m)^    ip=\$.*$', '    ip=192.0.2.17',script)
+        for path in ('/etc/','/usr/','/run/','ip -4'):self.assertNotIn(path,script)
+        issuers=[]
+        for folder in ('first','reimage'):
+            d=self.root/folder
+            d.mkdir()
+            def run(*args):
+                return subprocess.check_output(['openssl',*args],cwd=d)
+            for attempt in range(2):
+                subprocess.run(['sh','-eu'],input=script.encode(),cwd=d,check=True,capture_output=True)
+                files=[(d/name).read_bytes() for name in ('COTO-local.cer','cert.pem','key.pem')]
+                if attempt:self.assertEqual(files,original)
+                else:original=files
+            run('x509','-inform','DER','-in','COTO-local.cer','-out','ca.pem')
+            issuers.append(run('x509','-in','ca.pem','-noout','-subject'))
+            run('verify','-CAfile','ca.pem','-verify_ip','192.0.2.17','cert.pem')
+            self.assertFalse((d/'ca.key').exists())
+        self.assertNotEqual(*issuers)
+
     def test_password_replacement_and_failure(self):
         from unittest.mock import Mock
         login=r.login
@@ -306,6 +330,9 @@ class Recovery(unittest.TestCase):
         (root/'var/lib/linbpq/chatconfig.cfg').write_text('Chat :\n{\n  ApplNum = 2;\n};\n')
         (root/'var/lib/linbpq/UIUtil.cfg').unlink()
         self.state=json.loads((SRC/'profiles.json').read_bytes())
+        self.state['station']['call']='W1XYZ'
+        self.state['profiles']['FTX-1 HF'].pop('setup')
+        self.state['profiles']['FTX-1 HF'].update(audio='Fake',serial='/dev/serial/by-id/fake-if01-port0')
         self.state.update(active='FTX-1 HF',enabled=['FTX-1 HF'],pins={'FTX-1 HF':['fake']},services={'6':3})
         self.state['station']['sysop']='W1ABC'
         self.files={**self.certs,USERS:self.login,r.RADIO:encode(self.state),

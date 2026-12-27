@@ -9,7 +9,7 @@ DONE=Path('/var/lib/coto-done')
 STAGE=Path('/run/coto-install-stage')
 CONNECTIONS=Path('/etc/NetworkManager/system-connections')
 ip='192.168.50.1'
-ap='K6SPX-COTO-SETUP'
+ap='COTO-SETUP'
 token=secrets.token_hex(24)
 new=None
 networks=[]
@@ -87,14 +87,14 @@ class Handler(BaseHTTPRequestHandler):
         if not self.valid():return self.send_error(403)
         page="""<!doctype html><meta name=viewport content="width=device-width,initial-scale=1">
         <title>COTO Wi-Fi</title><style>body{font:18px system-ui;color:#e7f1f6;background:#102534;margin:10% auto;max-width:420px;padding:22px}small{color:#74e0c5;letter-spacing:2px}input,button{box-sizing:border-box;width:100%;padding:14px;border:0;border-radius:8px;font:inherit;margin:8px 0 20px}button{background:#74e0c5;color:#102534;font-weight:bold}</style>
-        <small>K6SPX &nbsp; / &nbsp; COTO</small><h1>Connect to Wi-Fi</h1>
+        <small>COTO</small><h1>Connect to Wi-Fi</h1>
         <p>Use a 2.4 GHz WPA2 network. Your iPhone will disconnect while the node tries to join.</p>
         <form method=post action=/join><input type=hidden name=t value="""+token+""">
         <label>Nearby Wi-Fi<select name=selected style="display:block;width:100%;padding:12px;font:inherit"><option value="">Choose a network</option>"""+''.join('<option value="'+escape(n,quote=True)+'">'+escape(n)+'</option>' for n in networks)+"""</select></label>
         <details><summary>Enter a hidden or unlisted network</summary><label>Network name<input name=ssid maxlength=32 autocapitalize=none autocorrect=off></label>
         <label><input style="width:auto" type=checkbox name=hidden value=yes> This network hides its name</label></details>
         Wi-Fi password<input type=password name=pw required minlength=8 maxlength=63>
-        <button>Save and connect</button></form>145.050 MHz &nbsp; / &nbsp; DM13en"""
+        <button>Save and connect</button></form>2.4 GHz WPA2"""
         self.send_response(200)
         self.send_header('Content-Type','text/html; charset=utf-8')
         self.send_header('Cache-Control','no-store')
@@ -154,7 +154,13 @@ method=auto
     nm('connection','load',str(dest))
     nm('-w','40','connection','up','uuid',uid)
     # NetworkManager can fall back to an older saved network on failure.
-    if connected() and nm('-g','GENERAL.CON-UUID','device','show','wlan0')==uid:return True
+    # Allow DHCP and carrier to settle after activation. Never accept a
+    # fallback profile or send a second activation with the same password.
+    for attempt in range(6):
+        if attempt:time.sleep(1)
+        current=nm('-g','GENERAL.CON-UUID','device','show','wlan0')
+        if current==uid and connected():return True
+        if current and current not in ('--',uid):break
     nm('connection','delete','uuid',uid)
     dest.unlink(missing_ok=True)
     return False
@@ -224,7 +230,10 @@ def setup():
     nm('con','down','id',ap)
     if new:
         show('joining')
-        if not join(*new):log('Selected Wi-Fi profile did not connect. Removed temporary profile.')
+        if not join(*new):
+            log('Selected Wi-Fi profile did not connect. Removed temporary profile.')
+            show('joinfailed')
+            time.sleep(6)
         new=None
     else:
         nm('-w','30','dev','connect','wlan0')

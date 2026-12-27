@@ -138,7 +138,7 @@ class Onboarding(unittest.TestCase):
 
     def test_scan_and_portal(self):
         portal.networks=portal.network_options('Cafe:WPA2:33\nCafe:WPA2:98\nA&B:West:WPA2:85\n'
-            'Open:--:99\nWork:WPA2 802.1X:70\nK6SPX-COTO-SETUP:WPA2:100\n')
+            'Open:--:99\nWork:WPA2 802.1X:70\nCOTO-SETUP:WPA2:100\n')
         self.assertEqual(portal.networks,['Cafe','A&B:West'])
         form=self.request()
         self.assertIn(b'A&amp;B:West',form.wfile.getvalue())
@@ -154,6 +154,13 @@ class Onboarding(unittest.TestCase):
         self.assertEqual(portal.new,('Cafe','Fixture 123',False))
         self.request(**fields,ssid='Hidden : WiFi',hidden='yes')
         self.assertEqual(portal.new,('Hidden : WiFi','Fixture 123',True))
+
+    def test_join_waits_for_address_without_resubmitting(self):
+        with patch('uuid.uuid4',return_value=UUID),patch.object(portal,'connected',side_effect=[False,True]), \
+                patch.object(portal,'nm',return_value=UUID) as nm,patch.object(portal.time,'sleep') as wait:
+            self.assertTrue(portal.join('New WiFi','Fixture 123'))
+            wait.assert_called_once_with(1)
+            self.assertEqual(sum('up' in call.args for call in nm.call_args_list),1)
 
     def test_join_checks_active_uuid(self):
         profile=self.root/(UUID+'.nmconnection')

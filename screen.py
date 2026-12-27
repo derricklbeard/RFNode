@@ -27,7 +27,7 @@ time.sleep(.1)
 write(0x2a,bytes([0,0,0,239]))
 write(0x2b,bytes([0,0,0,239]))
 page=sys.argv[1]
-if page in ('joining','setup','url','offline','starting','failed'):
+if page in ('joining','joinfailed','setup','url','offline','starting','failed'):
     data=Path(page+'.raw').read_bytes()
 else:
     stage=sys.argv[2] if len(sys.argv)>2 else ('ready' if Path('/var/lib/coto-done').exists() else 'bench')

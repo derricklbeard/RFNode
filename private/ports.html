@@ -91,7 +91,7 @@ function render(data,keepChoices){
  }
  portData=data;
  el('port-list').replaceChildren();
- put('port-count',data.enabled.length+' of '+Object.keys(data.kinds).length+' RF ports active');
+ put('port-count',data.enabled.length+' of '+Object.keys(data.kinds).length+' RF ports enabled');
  el('all-off').hidden=!data.enabled.length;
  for(let n=1;n<=6+data.station.extra_ports.length;n++){
   const active=data.enabled.find(k=>data.profiles[k].rf_port===n);
@@ -104,45 +104,107 @@ function render(data,keepChoices){
   }
  }
 }
+let statusVersion=0,starting=null;
+// Use the Pi's clock when the client device has an incorrect time.
+function serverSeconds(response){
+ const date=Date.parse(response.headers?.get('Date'));
+ return Math.floor((Number.isFinite(date)?date:Date.now())/1000);
+}
+function feedback(n,message){
+ put('port-feedback',message);
+ const note=n&&el('feedback-'+n);
+ if(note){
+  put('feedback-'+n,message);
+  if(note.dataset)note.dataset.runtime=starting?.n===n?'yes':'';
+ }
+}
 async function portRequest(payload){
  if(requestPending)return;
  requestPending=true;
- if(payload)put('port-feedback','Applying radio change…');
+ const n=portData?.profiles[payload?.name]?.rf_port;
+ if(payload){
+  if(n===starting?.n)starting=null;
+  feedback(n,'Saving change… Stay here for confirmation.');
+ }
+ let error;
  portPanel.disabled=true;
  try{
-  const response=await fetch('/radio-api',payload?{method:'POST',headers:{'Content-Type':'application/json','X-COTO-Action':'radio'},body:JSON.stringify(payload)}:{cache:'no-store'});
+  const response=await fetch('/radio-api',payload?{method:'POST',keepalive:true,headers:{'Content-Type':'application/json','X-COTO-Action':'radio'},body:JSON.stringify(payload)}:{cache:'no-store'});
   const result=await response.json();
-  if(!response.ok)throw Error(result.error||'Check the selected radio and refresh.');
+  if(!response.ok){error=result.error;throw Error()}
   if(payload?.action==='services'){
    draft=null;render(result,true);put('service-note','Services saved. Existing application sessions remain connected.');
    put('port-feedback','');notifyRadios();liveStatus();return;
   }
   render(result,!payload);
   if(payload){
-   put('port-feedback',payload.action==='restart'?'Modem restarting.':payload.action==='deactivate'?'Radio deactivated.':payload.name==='Network only'?'All radios deactivated.':payload.name+' activated. Check the link status above.');
+   starting=null;
+   if(n&&payload.action!=='deactivate'){
+    const savedAt=Date.now();
+    starting={n,name:payload.name,after:serverSeconds(response),until:savedAt+20000};
+    feedback(n,'Saved · Waiting for adapter and BPQ link…');
+   }else feedback(n,'Saved · '+(n?'Radio disabled.':'All radios disabled.'));
    notifyRadios();
   }else put('port-feedback','');
   liveStatus();
- }catch(e){if(payload?.action==='services')put('service-note',e.message+' Refresh and review before saving.');put('port-feedback',e.message+' Refresh to check current settings.')}
+ }catch{
+  let message=error||(payload?'Save unconfirmed.':'Settings unavailable.');
+  let refreshed=false;
+  // A lost reply can follow a committed change. Reconcile once, never repost.
+  if(n&&(!error||error==='Settings changed. Reload first.')){
+   try{
+    const check=await fetch('/radio-api',{cache:'no-store',signal:AbortSignal.timeout(8000)});
+    if(check.ok){
+     const latest=await check.json();
+     if(latest.test_token!==portData.test_token)notifyRadios();
+     render(latest,true);liveStatus();refreshed=true;
+     if(error)message='Settings changed in another tab.';
+    }
+   }catch{/* Keep the original failure visible even if the check fails. */}
+  }
+  if(payload?.action==='services')put('service-note',message+' Refresh and review before saving.');
+  feedback(n,message+(refreshed?' Review the updated settings.':' Refresh and review before trying again.'));
+ }
  finally{requestPending=false;portPanel.disabled=!portData}
 }
 async function liveStatus(){
  clearTimeout(refreshTimer);
  if(document.hidden||!portData)return;
- const current=portData;
+ const current=portData,id=++statusVersion;
+ if(starting&&(!current.enabled.includes(starting.name)||current.profiles[starting.name].rf_port!==starting.n))starting=null;
  try{
   const response=await fetch('/status.json',{cache:'no-store',signal:AbortSignal.timeout(6500)});
   const status=await response.json();
-  if(current!==portData||document.hidden)return;
-  if(!response.ok||!Number.isFinite(status.stamp)||Math.abs(Date.now()/1000-status.stamp)>30)throw Error();
+  if(id!==statusVersion||current!==portData||document.hidden)return;
+  if(!response.ok||!Number.isFinite(status.stamp)||Math.abs(serverSeconds(response)-status.stamp)>30)throw Error();
   for(const name of current.enabled){
    const n=current.profiles[name].rf_port,line=status.ports?.[n];
-   put('link-'+n,line?.startsWith(name+' / ')?line:name+' · Waiting for modem status');
+   const pending=starting?.n===n;
+   const note=el('feedback-'+n);
+   if(!pending&&note?.dataset?.runtime){
+    if(el('port-feedback').textContent===note.textContent)put('port-feedback','');
+    note.textContent='';note.dataset.runtime='';
+   }
+   const fresh=(!pending||status.stamp>starting.after)&&line?.startsWith(name+' / ');
+   put('link-'+n,fresh?line:name+' · Waiting for modem status');
+   if(pending&&fresh){
+    const ready=line.startsWith(name+' / adapter running / ')&&line.includes(' / BPQ linked')&&!line.includes(' / Drive pending');
+    if(ready||line.startsWith(name+' / device absent')){
+     feedback(n,ready?'Adapter running · BPQ linked.':'Saved · Device absent. Check the interface.');
+     starting=null;
+    }
+   }
   }
  }catch{
-  if(current===portData)for(const name of current.enabled)put('link-'+current.profiles[name].rf_port,name+' · Status unavailable');
+  if(id===statusVersion&&current===portData)for(const name of current.enabled)put('link-'+current.profiles[name].rf_port,name+' · Status unavailable');
  }finally{
-  if(current===portData&&!document.hidden)refreshTimer=setTimeout(liveStatus,15000);
+  if(id===statusVersion&&current===portData&&!document.hidden){
+   if(starting&&Date.now()>=starting.until){
+    feedback(starting.n,'Saved · Startup unconfirmed. Check device and link status.');
+    starting=null;
+   }
+   refreshTimer=setTimeout(liveStatus,starting?2000:15000);
+  }
  }
 }
 document.addEventListener('visibilitychange',()=>{if(document.hidden)clearTimeout(refreshTimer);else liveStatus()});
@@ -184,7 +246,7 @@ function addPort(data,n,name,active){
   return;
  }
  const current=data.profiles[active];
- status.textContent=active?'Active · '+active+' · '+(current.rx_only?'Receive only':'RX/TX'):'Inactive';
+ status.textContent=active?'Configured · '+active+' · '+(current.rx_only?'Receive only':'RX/TX'):'Inactive';
  if(active)status.className='ok';
  const choices=Object.values(data.profiles).filter(p=>p.rf_port===n&&p.mode!=='off')
   .sort((a,b)=>a.name.localeCompare(b.name,'en',{sensitivity:'base',numeric:true}));
@@ -200,7 +262,9 @@ function addPort(data,n,name,active){
  picker.value=active||'';
  picker.disabled=!available;
  actions.className='port-actions';
- info.append(picker,actions);
+ const note=document.createElement('output');
+ note.id='feedback-'+n;note.setAttribute('role','status');
+ info.append(picker,actions,note);
  function button(text,action,getName){
   const b=document.createElement('button');
   b.type='button';b.textContent=text;

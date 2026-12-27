@@ -2,7 +2,7 @@
 import json, re, socket, http.client, network
 from pathlib import Path
 
-DEFAULT = dict(xara_registered_call='',call='K6SPX',sysop='',grid='DM13en',node_ssid=7,node_alias='COTO',
+DEFAULT = dict(xara_registered_call='',call='N0CALL',sysop='',grid='AA00aa',node_ssid=7,node_alias='COTO',
                bbs_ssid=1,bbs_alias='COTBBS',chat_ssid=4,chat_alias='COTCHT')
 TIMES = dict(txdelay=300,persist=63,slottime=100,txtail=100)
 PORT_DEFAULTS={f'port_name_{i}':name for i,name in enumerate(
@@ -32,7 +32,7 @@ ROLES=('node','bbs','chat')
 PAUSE=Path('/run/coto-profiles/applying')
 ACK=Path('/run/coto-radio/paused')
 
-MESSAGE = "{node_alias} - {node} | Coto de Caza, CA | {grid}\nNode {node} | BBS {bbs} | CHAT {chat}\nEnter ? for help"
+MESSAGE = "{node_alias} - {node} | {grid}\nNode {node} | BBS {bbs} | CHAT {chat}\nEnter ? for help"
 BEACON = dict(beacon_enabled='no',beacon_minutes=30,beacon_to='BEACON',beacon_path='',beacon_override='')
 DEFAULT['beacon_message']=MESSAGE
 from decimal import Decimal, ROUND_HALF_UP
@@ -232,7 +232,7 @@ def migrate(state):
             p.update(beacon(p))
             if p['beacon_override']:expand(state['station'],p['beacon_override'])
         if p['mode']!='audio':continue
-        p.setdefault('frequency','145.050' if p.get('band')=='VHF' else '')
+        p.setdefault('frequency','')
         p.setdefault('model',p['name'].split()[0])
         p.update(options(p))
     return layout(state)
@@ -329,6 +329,8 @@ def check_assignment(p,st):
 def layout(state):
     profiles=state['profiles']
     enabled=state.setdefault('enabled',[] if state['active']=='Network only' else [state['active']])
+    if state['station']['call']=='N0CALL' and (enabled or any(state.get('network',{}).get(k) for k in ('report','telnet','public','peers'))):
+        raise ValueError('Set your callsign and grid in Station Settings before enabling radios or network services.')
     if not isinstance(enabled,list) or len(enabled)!=len(set(enabled)):raise ValueError('Invalid active profiles.')
     assigned=state.setdefault('assigned',{})
     for n in list(assigned):

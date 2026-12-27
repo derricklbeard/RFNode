@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>COTO • K6SPX-7</title>
+<title>COTO • N0CALL-7</title>
 <style>
 *{box-sizing:border-box}body{background:#0b1820;color:#eef6f6;font:16px system-ui;margin:0}main{max-width:930px;margin:auto;padding:32px 5vw}header,footer,.line{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}header,footer{color:#9eb7c2;font:13px monospace}header{border-bottom:1px solid #30414a;padding-bottom:20px}strong{letter-spacing:.12em;color:#72ebc2}h1{font-size:clamp(36px,7vw,60px);margin:26px 0 4px;letter-spacing:-.05em}h2{font-size:18px;margin:28px 0 14px}p{color:#abc2cb;line-height:1.55;margin:4px 0}section{background:#132a36;border:1px solid #29424e;padding:20px;border-radius:15px;margin:24px 0}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.meters{margin:18px 0 0;border-top:1px solid #38515b;padding-top:16px}small{display:block;color:#a3bdc7;font-size:13px;margin-bottom:5px}b{font-size:19px;font-weight:600}.ok{color:#72ebc2}.warn{color:#ffc481}a{display:block;color:#f2f7fa;text-decoration:none;background:#173442;padding:16px;border-radius:10px;font-weight:600;border:1px solid #2c4b58}a:hover,a:focus-visible{border-color:#72ebc2}a:after{content:'↗';float:right}footer{margin-top:28px}#rf{font-size:14px} @media(max-width:540px){main{padding:22px 16px}.links{grid-template-columns:1fr}.meters{row-gap:20px}section{padding:15px}}@media(min-width:680px){.meters{grid-template-columns:repeat(4,1fr)}}
 #account{margin-top:22px;font-size:15px}
@@ -104,8 +104,9 @@ textarea{font:16px monospace;display:block;width:100%;box-sizing:border-box;resi
 #port-stack .sample::before{content:'PORTS · ';opacity:.8}
 #port-names #add-port{margin-top:14px}
 </style><main>
-<header><strong id="node-brand">◉ &nbsp; COTO</strong><!-- dashboard-theme --><span id="node-grid">PRIVATE &nbsp; / &nbsp; DM13en</span></header>
-<div class="line"><h1 id="node-call">K6SPX-7</h1><b id="health">Checking…</b></div>
+<p id="setup-identity" hidden>Before enabling radios or network services, replace the example callsign and grid in Station Settings.</p>
+<header><strong id="node-brand">◉ &nbsp; COTO</strong><!-- dashboard-theme --><span id="node-grid">PRIVATE &nbsp; / &nbsp; AA00aa</span></header>
+<div class="line"><h1 id="node-call">N0CALL-7</h1><b id="health">Checking…</b></div>
 <div id="release-info">
 <div><strong id="software-build">Build —</strong><span id="installed-build">Original installation —</span><span id="release-sync">Checking configuration…</span></div>
 <small>LinBPQ 6.0.26.1 &nbsp; · &nbsp; <span id="pi-model">Raspberry Pi</span> &nbsp; · &nbsp; <span id="pi-arch">—</span></small>
@@ -170,7 +171,7 @@ textarea{font:16px monospace;display:block;width:100%;box-sizing:border-box;resi
 </div></details>
 <details id="connectivity"><summary>Network health &amp; recovery</summary>
 <p id="link-summary">Checking network health...</p>
-<small>Recent events in station time. The reboot guard clears after 15 minutes of stable Wi-Fi.</small>
+<small>Recent events use station time. “Clock pending” marks an event recorded before clock synchronization. The footer shows the current clock status. The reboot guard clears after 15 minutes of stable Wi-Fi.</small>
 <ol id="link-events" style="padding-left:22px;line-height:1.6;overflow-wrap:anywhere"></ol>
 </details>
 <details id="station"><summary>Station settings</summary>
@@ -214,7 +215,7 @@ textarea{font:16px monospace;display:block;width:100%;box-sizing:border-box;resi
 <label title="Applies to LinBPQ and all monitors">LinBPQ appearance<select id="bpq-look"><option value="follow">Match dashboard</option><option value="native">Native appearance</option></select></label></div>
 <small id="bpq-warning" role="status" hidden></small><div class="grid links">
 <a href="/Node/WebSockTerm.html" target="_blank" rel="noopener">Node terminal</a><a href="/Node/NodeMenu.html" target="_blank" rel="noopener">LinBPQ administration</a>
-<a href="/Mail/Header" target="_blank" rel="noopener"><span id="bbs-call">BBS · K6SPX-1</span></a><a href="/Chat/Header" target="_blank" rel="noopener"><span id="chat-call">Chat · K6SPX-4</span></a>
+<a href="/Mail/Header" target="_blank" rel="noopener"><span id="bbs-call">BBS · N0CALL-1</span></a><a href="/Chat/Header" target="_blank" rel="noopener"><span id="chat-call">Chat · N0CALL-4</span></a>
 <a href="/Webmail" target="_blank" rel="noopener">WebMail</a><a href="/Node/Users.html" target="_blank" rel="noopener">Connected users</a>
 <a href="/xara/" target="_blank" rel="noopener">Xara Monitor</a>
 <a href="/direwolf" target="_blank" rel="noopener">Dire Wolf Monitor</a>
@@ -232,6 +233,7 @@ textarea{font:16px monospace;display:block;width:100%;box-sizing:border-box;resi
 <button>Save password</button><output id="pass-result" role="status"></output>
 </form></details>
 <button type="button" id="sign-out">Sign out</button>
+<small>Sign out blanks tabs at this address. The browser may still reuse your login until you close all private windows or quit the browser.</small>
 <output id="sign-out-result" role="status"></output>
 <footer><span id="clock">Waiting for status</span><span id="updated"></span></footer>
 </main><script>
@@ -392,6 +394,10 @@ function showStation(data){
  stationToken=data.test_token;
  setXaraCall(st.call,st.xara_registered_call);
  for(const [name,value] of Object.entries(st))if(stationForm.elements.namedItem(name))stationForm.elements.namedItem(name).value=value;
+ if(st.call==='N0CALL'){
+  stationForm.elements.call.value=stationForm.elements.grid.value='';
+  setXaraCall('','');
+ }
  showSysop(st);showMap(st);
  put('map-report',data.network.report?'Reporting on. Saving updates the public map.':'Reporting off. Enable in Network & Access to publish.');
  preview(st,st.beacon_message,'default-preview');
@@ -399,6 +405,7 @@ function showStation(data){
  const beacons=data.enabled.map(k=>data.profiles[k]).filter(p=>p.beacon_enabled==='yes');
  put('beacon-state',beacons.length?beacons.map(p=>'Port '+p.rf_port+' · '+(p.rx_only?'Beacon paused (receive only)':'Beacon every '+p.beacon_minutes+' min to '+p.beacon_to)).join(' / '):'Beacon / Off');
  const address=role=>st.call+(st[role+'_ssid']?'-'+st[role+'_ssid']:'');
+ el('setup-identity').hidden=st.call!=='N0CALL';
  put('node-call',address('node'));
  put('node-brand','◉  '+st.node_alias);
  put('node-grid','PRIVATE / '+st.grid);

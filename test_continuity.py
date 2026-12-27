@@ -25,6 +25,7 @@ with patch.dict(sys.modules,status_colors=types.SimpleNamespace(PALETTES={'dead-
 
 def fixture():
     state=json.loads((SRC/'profiles.json').read_bytes())
+    state['station']['call']='W1XYZ'
     profiles=state['profiles']
     profiles['Example Xara']=dict(profiles['FTX-1 HF'],name='Example Xara',rf_port=1,
                                   modem='xara500',drive_db=-12,bandwidth=500)
@@ -270,6 +271,20 @@ class Station(unittest.TestCase):
         self.assertEqual(self.pauses,[])
         self.assertEqual(self.restarts,['stop','start'])
         self.assertIn('Interval = 30;', (self.root/'UIUtil.cfg').read_text())
+
+    def test_fresh_install_has_only_unpaired_templates(self):
+        state=station.migrate(json.loads((SRC/'profiles.json').read_bytes()))
+        self.assertEqual(state['assigned'],{})
+        self.assertEqual(state['enabled'],[])
+        for p in state['profiles'].values():
+            if p['mode']=='audio':
+                self.assertTrue(p['setup'] and p['rx_only'])
+                self.assertFalse(p['audio'] or p['serial'] or p['frequency'])
+        state['network']['report']=True
+        with self.assertRaisesRegex(ValueError,'callsign'):station.settings(state)
+        state['network']['report']=False
+        state['enabled']=['FTX-1 VHF']
+        with self.assertRaisesRegex(ValueError,'callsign'):station.settings(state)
 
     def test_fresh_beacons(self):
         state=json.loads((SRC/'profiles.json').read_bytes())

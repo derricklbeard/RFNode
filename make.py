@@ -21,7 +21,7 @@ staging=tempfile.TemporaryDirectory(dir='work',prefix='bundle-'+build+'-')
 r=P(staging.name)
 for name in ['build.py','probe.py','packages.py']:
  shutil.copy(P('work/coto')/name,r)
-for n in ['screen.py','portal.py','linkhealth.py','link-logging.sh','starting.raw','failed.raw']:shutil.copy('work/'+n,r)
+for n in ['screen.py','portal.py','linkhealth.py','link-logging.sh']:shutil.copy('work/'+n,r)
 shutil.copy('work/bpq',r/'pilinbpq64')
 shutil.copy('work/private/bpq32.cfg',r/'bpq32.cfg')
 (r/'UIUtil.cfg').write_bytes(station.initial_ui(json.loads(P('work/private/profiles.json').read_bytes())))
@@ -68,19 +68,21 @@ for char in '0123456789.':
  ImageDraw.Draw(im).text((7,13),char,font=font(24),anchor='mm',fill='white')
  raw(im,'glyph'+str(ord(char)))
 qr=qrcode.QRCode(box_size=1,border=4)
-qr.add_data('WIFI:T:WPA;S:K6SPX-COTO-SETUP;P:'+key+';;')
+qr.add_data('WIFI:T:WPA;S:COTO-SETUP;P:'+key+';;')
 qr.make()
 q=qr.make_image().convert('RGB')
 scale=165//q.width
 q=q.resize((q.width*scale,q.height*scale),Image.Resampling.NEAREST)
-for page,title,detail in [('setup','SCAN TO JOIN','192.168.50.1'),('joining','JOINING WI-FI','Checking network'),
+for page,title,detail in [('starting','STARTING','Please wait'),('failed','SETUP FAILED','Check COTO-LOG.TXT'),
+                          ('setup','SCAN TO JOIN','192.168.50.1'),('joining','JOINING WI-FI','Checking network'),
+                          ('joinfailed','JOIN FAILED','Check Wi-Fi & retry'),
                           ('offline','WI-FI OFFLINE','Hold B for setup'),('bench','WI-FI CONNECTED','Install pending'),
                           ('clock','WI-FI CONNECTED','Waiting for clock'),('installing','INSTALLING','Keep power on'),
                           ('retry','INSTALL PAUSED','Retry in 5 minutes'),('ready','WI-FI CONNECTED','https://coto.local')]:
  im=Image.new('RGB',(240,240),bg)
  draw=ImageDraw.Draw(im)
  def label(y,msg,size,color='white'):draw.text((120,y),msg,font=font(size),anchor='mm',fill=color)
- label(16,'K6SPX / COTO',20,'#61efd1')
+ label(16,'COTO',20,'#61efd1')
  if page=='setup':
     im.paste(q,((240-q.width)//2,113-q.height//2))
     label(205,title,15,'#61efd1')
@@ -88,7 +90,7 @@ for page,title,detail in [('setup','SCAN TO JOIN','192.168.50.1'),('joining','JO
  else:
     label(66,title,21)
     label(158,detail,18,'#61efd1')
-    label(214,'145.050  /  DM13en',15)
+    if page=='joinfailed':label(214,'2.4 GHz WPA2',15)
  raw(im,page+'.raw')
 (r/'install.sh').write_bytes(P('work/install.sh').read_text().encode())
 urlqr=qrcode.QRCode(box_size=4,border=4)
@@ -98,7 +100,7 @@ im=Image.new('RGB',(240,240),bg)
 code=urlqr.make_image().convert('RGB')
 im.paste(code,((240-code.width)//2,(220-code.height)//2))
 draw=ImageDraw.Draw(im)
-draw.text((120,17),'K6SPX / COTO',font=font(19),anchor='mm',fill='#61efd1')
+draw.text((120,17),'COTO',font=font(19),anchor='mm',fill='#61efd1')
 draw.text((120,200),'SCAN TO OPEN SETUP',font=font(18),anchor='mm',fill='white')
 draw.text((120,223),'192.168.50.1',font=font(16),anchor='mm',fill='#61efd1')
 raw(im,'url.raw')
@@ -163,7 +165,7 @@ with PyFatFS(str(out),offset=8388608,read_only=True) as fs:
  assert fs.readbytes('coto.tgz')==P('work/coto.tgz').read_bytes()
  assert fs.exists('bcm2710-rpi-zero-2-w.dtb')
  assert 'arm_64bit=1' in fs.readtext('config.txt')
-P('outputs/COTO-setup.txt').write_text('K6SPX-COTO-SETUP\nWi-Fi password: '+key+'\nSafari: http://192.168.50.1\nKeep this file and the image private. Use this image on one Pi only.\n')
+P('outputs/COTO-setup.txt').write_text('COTO-SETUP\nWi-Fi password: '+key+'\nSafari: http://192.168.50.1\nKeep this file and the image private. Use this image on one Pi only.\n')
 out.with_suffix('.sha256').write_text(sha(out)+'  '+out.name+'\n')
 print('IMAGE OK',out.stat().st_size)
 if '--reconcile' in sys.argv:

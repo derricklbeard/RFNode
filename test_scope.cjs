@@ -13,7 +13,7 @@ async function check(modem,fastRate){
   performance:{now:()=>now},document:{hidden:false},AbortController,TextDecoder,atob,
   setTimeout(fn,delay){timers.set(++key,{at:now+delay,fn});return key},
   clearTimeout(id){timers.delete(id)},
-  el:()=>({style:{}}),clip:db=>levels.push(db),paint:v=>draws.push([now,v[0]]),
+  el:()=>({style:{}}),showPeak:(id,db)=>{assert.equal(id,'rx');levels.push(db)},paint:v=>draws.push([now,v[0]]),
   renderTelemetry(){},clearSpectrum(){},
   async fetch(url){
    const p=new URL(url,'https://example.invalid').searchParams;
@@ -61,15 +61,14 @@ async function check(modem,fastRate){
  // Losing the stream invalidates the last readings and forces a status refresh.
  let cleared=0;
  const fields={},node=id=>fields[id]??={style:{}};
- Object.assign(ctx,{el:node,fetch:async()=>{throw Error('offline')},lastClip:now,
+ Object.assign(ctx,{el:node,fetch:async()=>{throw Error('offline')},clearWaterfall:()=>{cleared++},
   renderTelemetry:data=>{assert.equal(Object.keys(data).length,0);cleared++},
   clearSpectrum:()=>{cleared++}});
  await ctx.poll(ctx.version);
- assert.equal(cleared,2);
+ assert.equal(cleared,3);
  assert.equal(node('conn').textContent,'Offline');
  assert.equal(ctx.lastStatusPoll,-Infinity);
- assert.equal(ctx.lastClip,-5000);
- assert.equal(levels.at(-1),-120);
+ assert.equal(levels.at(-1),null);
  ctx.halt();
  const old=await ctx.readBatch(Response.json({rows:[[1,0,'AP8=']]}));
  assert.deepEqual([...old.rows[0][2]],[0,255]);
@@ -102,13 +101,53 @@ function checkBands(){
   }
  }
 }
+const meterSrc=src.slice(src.indexOf('const meterFloor='),src.indexOf('const landing='));
+function checkMeters(){
+ const fs=require('node:fs');
+ const native=__dirname+'/xara-src/crates/xara-ui/web/common.js';
+ for(const route of ['nginx','safari-nginx']){
+  const conf=fs.readFileSync(__dirname+'/private/'+route+'.conf','utf8');
+  const [,needle,hook]=conf.match(/sub_filter '([^']+)' '([^']+window\.cotoMeter[^']+)';/);
+  const body=fs.existsSync(native)?fs.readFileSync(native,'utf8'):
+   'function meter(id) { return (m) => { el.querySelector(".fill").style.clipPath = "rms"; }; }';
+  assert.equal(body.split(needle).length,2);
+  const nodes={},make=(tag,text)=>({style:{},classList:{toggle(){},remove(){}},append(){},setAttribute(){},textContent:text});
+  const el=id=>nodes[id]??=make();
+  let timeout;
+  const ctx={window:{},el,make,dw:false,document:{querySelectorAll:()=>[]},
+   setTimeout:fn=>{timeout=fn},clearTimeout:()=>{timeout=null}};
+  el('rx').before=root=>{root.isConnected=true};
+  vm.runInNewContext(meterSrc+src.slice(src.indexOf(" const root=make('div');root.id='audioPeaks'"),src.indexOf(' // The native Xara page')),ctx);
+  const adapter=body.slice(body.indexOf('function meter(id) {')).split('\n}')[0]+'\n}';
+  const nativeCtx={window:ctx.window,$:el,FLOOR:-60};
+  vm.runInNewContext(adapter.replace(needle,hook),nativeCtx);
+  const rx=nativeCtx.meter('rx'),tx=nativeCtx.meter('tx');
+  rx({rms:-75.25,peak:-65.2});
+  assert.equal(el('rxLevel').textContent,'-65.2 dBFS');
+  assert.ok(Math.abs(parseFloat(el('peak').style.width)-34.8)<.001);
+  tx({rms:-120,peak:-120});
+  assert.equal(el('txLevel').textContent,'—');
+  for(const v of [null,undefined,NaN,-Infinity,-120]){
+   rx({peak:v});assert.equal(el('rxLevel').textContent,'—');assert.equal(el('peak').style.width,'0%');
+  }
+  rx({peak:0});tx({peak:-80});
+  assert.equal(el('rxLevel').textContent,'CLIP · 0.0 dBFS');
+  assert.equal(el('txPeak').style.width,'20%');
+  rx({peak:-61.06});timeout();
+  assert.equal(el('rxLevel').textContent,'-61.1 dBFS');
+  vm.runInNewContext(src.slice(src.indexOf('function level(peak)'),src.indexOf('function showRow()')),ctx);
+  ctx.level(16);assert.equal(el('rxLevel').textContent,'-66.2 dBFS');
+  ctx.level(0);assert.equal(el('rxLevel').textContent,'—');
+ }
+}
 function checkTelemetry(){
- const nodes={},el=id=>nodes[id]??={style:{},clientWidth:0,hidden:false};
- const ctx={el,ardop:false,arqMonitor:true};
+ const nodes={},el=id=>nodes[id]??={style:{},classList:{toggle(){},remove(){}},clientWidth:0,hidden:false};
+ const ctx={el,ardop:false,arqMonitor:true,setTimeout,clearTimeout};
+ vm.runInNewContext(meterSrc,ctx);
  vm.runInNewContext(src.slice(src.indexOf('let telemetry='),src.indexOf("el('logMode').onchange")),ctx);
  ctx.renderTelemetry({stamp:1000,snr:[[700,8],[970,-2.5],[1010,11]],tx_peak:0,events:[[970,'decoded']]});
  assert.equal(el('snrReading').textContent,'-2.5 dB · Last decode');
- assert.equal(el('txLevel').textContent,'0.0 dBFS · Bench audio');
+ assert.equal(el('txLevel').textContent,'CLIP · 0.0 dBFS');
  assert.equal(el('modemLog').textContent,'00:16:10  decoded');
  ctx.renderTelemetry({});
  assert.match(el('snrReading').textContent,/Waiting/);
@@ -143,6 +182,7 @@ function checkGuidesAndHold(){
  }
 }
 async function test(){
+ checkMeters();
  checkTelemetry();
  checkGuidesAndHold();
  checkBands();

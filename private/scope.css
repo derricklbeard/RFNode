@@ -18,9 +18,7 @@ html[data-coto-bpq] body:has(.monitorHead){background-image:linear-gradient(90de
 .dw label{min-width:0}
 .dw .btn:hover,#scopePorts:hover{border-color:var(--accent)}
 .dw small,.dw #markers,.scopeTools{color:var(--dim);font-size:13px}
-.dw a,.dw #level,.dw #conn{color:var(--accent)}
-.dw .track{height:8px;background:var(--bg);margin:9px 0}
-.dw #peak{height:100%;width:0;background:var(--accent)}
+.dw a,.dw #conn{color:var(--accent)}
 .dw #plot{position:relative;margin-top:12px}
 .dw canvas,#spectrum{display:block;width:100%}
 .dw #wf,.dw #guides{height:clamp(155px,25vh,280px);background:#030919}
@@ -39,7 +37,14 @@ html[data-coto-bpq] body:has(.monitorHead){background-image:linear-gradient(90de
 .scopeTools label{min-width:0}
 .scopeTools #scopePorts{padding:4px}
 .wf.off #spectrum,.wf.off .scopeTitle{display:none}
-#scopeClip.alert,.dw #level.alert{background:#b20d26;color:#fff;padding:2px 6px;border-radius:3px;font-weight:bold}
+#audioPeaks{width:100%;color:var(--dim);font:13px/1.45 var(--mono,monospace)}
+#audioPeaks .peakTrack{height:8px;background:var(--bg);margin:9px 0}
+#audioPeaks .peakFill{height:100%;width:0;background:var(--accent)}
+#audioPeaks #txPeak{background:var(--band)}
+#audioPeaks .peakLabels{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 12px}
+#audioPeaks output{color:var(--accent);font:inherit}
+#audioPeaks .peakScale{display:flex;justify-content:space-between;font-size:11px;margin:4px 0}
+#audioPeaks .alert{background:#b20d26;color:#fff;padding:2px 6px;border-radius:3px;font-weight:bold}
 .specLegend{display:flex;align-items:center;flex-wrap:wrap;gap:5px 12px;font:12px var(--mono,monospace);margin:7px 0;color:var(--text)}
 .specLegend span{display:inline-flex;align-items:center;gap:5px}
 .specLegend span:before{content:"";width:17px;border-top:2px solid var(--accent)}
@@ -85,7 +90,5 @@ body:has(.monitorHead):not(.dw) main>.audio{grid-column:1/-1}
 body:has(.monitorHead):not(.dw) .link .tiles{grid-template-columns:repeat(7,minmax(0,1fr))}
 body:has(.monitorHead):not(.dw) .link .tile.wide{grid-column:auto}
 @media(max-width:760px){body:has(.monitorHead):not(.dw) .link .tiles{grid-template-columns:repeat(3,minmax(0,1fr))}}
-.dw #txPeak{height:100%;width:0;background:var(--band)}
-.dw #txLevel{color:var(--accent)}
 .dw #modemLog{white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto}
 .dw #snrPlot{height:124px;margin-top:10px}

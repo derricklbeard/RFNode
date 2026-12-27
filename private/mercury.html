@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Mercury Monitor · COTO</title>
-<link rel="stylesheet" href="/scope.css?v=29-monitor3">
+<link rel="stylesheet" href="/scope.css?v=29-peaks">
 <script data-xara src="/coto-bpq.js?v=29"></script>
 <script defer src="/session.js"></script>
 <script src="/coto-stream.js"></script>
@@ -10,10 +10,7 @@
 <main>
 <div class="tools"><label>Radio port <select id="scopePorts"></select></label><a href="/communication-ports" target="_blank" rel="noopener">Communication ports ↗</a></div>
 <section class="card"><div class="tools"><h2>Audio levels</h2><span id="signal">Waiting for audio</span></div>
-<div class="track"><div id="peak"></div></div>
-<div class="tools"><small>RX peak · dBFS</small><span id="level">—</span></div>
-<div class="track"><div id="txPeak"></div></div>
-<div class="tools"><small>TX peak · Tune and test audio</small><span id="txLevel">—</span></div></section>
+<div id="audioPeaks"></div></section>
 <section class="card wf">
 <div class="tools"><h2>Waterfall</h2><span id="markers"></span></div>
 <div id="plot"><canvas id="wf" width="512" height="320" aria-label="Audio history, newest at top"></canvas><canvas id="guides"></canvas></div>
@@ -27,4 +24,4 @@
 <ol id="packets" hidden></ol>
 <pre id="modemLog">Waiting for modem events</pre>
 </section>
-</main><script src="/scope.js?v=29-batches"></script></body></html>
+</main><script src="/scope.js?v=29-peaks"></script></body></html>

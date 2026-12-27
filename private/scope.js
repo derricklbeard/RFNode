@@ -3,7 +3,7 @@
 const el=id=>document.getElementById(id), dw=!!el('packets'), mercury=document.body.hasAttribute('data-mercury'), current=Number(location.pathname.split('/')[2]);
 const ardop=document.body.hasAttribute('data-ardop'),arqMonitor=mercury||ardop;
 const make=(tag,text='')=>{const n=document.createElement(tag);n.textContent=text;return n};
-let marks=[], lastClip=-5000, lastPort='', run=false,timer,version=0,session='',seq=0,frame=0,request;
+let marks=[], lastPort='', run=false,timer,version=0,session='',seq=0,frame=0,request;
 // Position every label using the same frequency-to-pixel scale as the grid.
 function frequencyAxis(axis,span){
  if(Number(axis.dataset.span)===span)return;
@@ -80,7 +80,7 @@ function graph(canvas,span,lines,values){
 }
 // Spectrum levels are independent of waterfall brightness. Process every
 // received bin for peak hold, but draw at most once per browser frame.
-let trace=null, drawID=0, lampTimer;
+let trace=null, drawID=0;
 const holdKey='coto.monitor.peakHold',HEADROOM=6;
 let HOLD=3000;
 function holdSelect(label){
@@ -183,26 +183,53 @@ function spectrumPlot(g,w,h,t,color,line){
   g.fillStyle=color('dim')||'#bacada';g.fillText(String(db),3,pos);
  }
 }
-function clip(peak){
- const node=el(dw?'level':'scopeClip');
- const alarm=Number.isFinite(peak)&&peak>=-.01;
- if(alarm)lastClip=performance.now();
- const hot=performance.now()-lastClip<1700;
- const label=(dw?'':'RX peak · ')+(!Number.isFinite(peak)||peak<=-100?'—':(peak>-.05?'0.0':peak.toFixed(1))+' dBFS');
- node.classList.toggle('alert',hot);
- node.textContent=(hot?'CLIP · ':'')+label;
- clearTimeout(lampTimer);
- if(hot)lampTimer=setTimeout(()=>{
-  node.classList.remove('alert');node.textContent=label;
- },Math.max(1,1700-(performance.now()-lastClip)));
+// One dBFS scale for native Xara peaks, PCM capture and measured bench audio.
+const meterFloor=-100;
+const lamps={rx:{},tx:{}};
+function mountMeters(root){
+ for(const id of ['rx','tx']){
+  const track=make('div'),fill=make('div'),labels=make('div'),value=make('output');
+  track.className='peakTrack';fill.className='peakFill';labels.className='peakLabels';
+  fill.id=id==='rx'?'peak':'txPeak';value.id=id+'Level';
+  const title=id==='rx'?'RX peak':dw?'TX peak · Tune and test audio':'TX peak · Modem audio';
+  value.setAttribute('aria-label',title);value.setAttribute('aria-live','off');
+  value.textContent='—';track.append(fill);labels.append(make('span',title),value);
+  root.append(track,labels);
+ }
+ const scale=make('div');scale.className='peakScale';
+ for(let db=meterFloor;db<=0;db+=20)scale.append(make('span',String(db)));
+ scale.setAttribute('aria-label','Peak scale in dBFS');root.append(scale);
+}
+function showPeak(id,db){
+ const node=el(id+'Level'),lamp=lamps[id];
+ // Xara reports -120 for silence. Never infer a reading from waterfall colors.
+ const valid=Number.isFinite(db)&&db>-120;
+ const fraction=valid?Math.max(0,Math.min(1,(db-meterFloor)/-meterFloor)):0;
+ el(id==='rx'?'peak':'txPeak').style.width=100*fraction+'%';
+ const text=valid?(db>-.05?'0.0':db.toFixed(1))+' dBFS':'—';
+ if(!valid||db>=-.01){
+  clearTimeout(lamp.timer);
+  lamp.hot=valid;
+  if(valid)lamp.timer=setTimeout(()=>{
+   lamp.hot=false;node.classList.remove('alert');node.textContent=lamp.text;
+  },1700);
+ }
+ lamp.text=text;
+ node.classList.toggle('alert',!!lamp.hot);
+ node.textContent=(lamp.hot?'CLIP · ':'')+text;
+}
+function clearWaterfall(){
+ const canvas=el('wf');
+ canvas.getContext('2d').clearRect(0,0,canvas.width,canvas.height);
 }
 const landing=el('finding');
+if(dw)mountMeters(el('audioPeaks'));
 if(!dw&&!landing){
  const wf=document.querySelector('.wf');
  if(!wf)return;
- const tools=make('div'),label=make('label','Radio port '),sel=make('select'),badge=make('span','RX peak · —');
- sel.id='scopePorts';badge.id='scopeClip';tools.className='scopeTools';
- label.append(sel);const rangeLabel=make('span');rangeLabel.id='xPassband';tools.append(label,rangeLabel,badge);wf.querySelector('#wf-wrap').before(tools);
+ const tools=make('div'),label=make('label','Radio port '),sel=make('select');
+ sel.id='scopePorts';tools.className='scopeTools';
+ label.append(sel);const rangeLabel=make('span');rangeLabel.id='xPassband';tools.append(label,rangeLabel);wf.querySelector('#wf-wrap').before(tools);
  const spec=make('canvas'),title=make('h2','Audio spectrum');
  spec.id='spectrum';title.className='scopeTitle';
  const nativeAxis=el('wf-axis'),axis=make('div');
@@ -211,21 +238,25 @@ if(!dw&&!landing){
  nativeAxis.hidden=true;nativeAxis.after(axis,title,spec);
  waterfallControls(axis);
  const guides=make('canvas');guides.id='xGuides';el('wf-wrap').append(guides);
- window.cotoPeak=clip;
+ // Replace the native RMS display only after the proxy delivers a peak.
+ const root=make('div');root.id='audioPeaks';
+ window.cotoMeter=(id,db)=>{
+  if(!root.isConnected){
+   mountMeters(root);
+   el('rx').before(root);
+   for(const n of document.querySelectorAll('.audio .meter,.audio .scale,.audio #clip'))n.style.display='none';
+  }
+  showPeak(id,db);
+ };
  // The native Xara page already reports stale, closed and paused streams.
  const conn=el('conn');
  new MutationObserver(()=>{
   if(conn.classList.contains('up'))return;
-  lastClip=-5000;clip(null);clearSpectrum();
+  if(root.isConnected){showPeak('rx',null);showPeak('tx',null)}
+  clearSpectrum();clearWaterfall();
   for(const id of ['state','level','bps','sn','afc','tries','buffer','modulation'])el(id).textContent='—';
   el('state').className='state';el('peer').textContent=el('dir').textContent='';
   for(const id of ['busy','ptt','clip'])el(id).classList.remove('on');
-  for(const id of ['rx','tx']){
-   const meter=el(id);
-   meter.querySelector('.val').textContent='—';
-   meter.querySelector('.fill').style.clipPath='inset(0 100% 0 0)';
-   meter.querySelector('.hold').style.left='-2px';
-  }
  }).observe(conn,{attributes:true,attributeFilter:['class']});
  window.cotoSpectrum=(v,lo,range,span,edges)=>{
   if(!span||document.hidden)return;
@@ -501,9 +532,7 @@ function renderTxSpectrum(preview){
 }
 function renderTelemetry(data){
  telemetry=data;
- const peak=data.tx_peak;
- el('txPeak').style.width=Number.isFinite(peak)?Math.max(0,Math.min(100,100+peak*100/72))+'%':'0%';
- el('txLevel').textContent=Number.isFinite(peak)?peak.toFixed(1)+' dBFS · Bench audio':'—';
+ showPeak('tx',data.tx_peak);
  const old=el('modemLog');
  if(old.hidden===false){
   const lines=data.events||[];
@@ -545,9 +574,9 @@ el('logMode').onchange=()=>{
 };
 function reset(){
  renderTelemetry({});lastStatusPoll=-Infinity;
- session='';seq=frame=0;lastClip=-5000;
+ session='';seq=frame=0;
  waterfallNoise=null;g.clearRect(0,0,waterfall.width,waterfall.height);el('packets').replaceChildren();
- el('peak').style.width='0';clip(-120);clearSpectrum();
+ showPeak('rx',null);clearSpectrum();
  el('decodeStatus').textContent='Waiting for receiver';
 }
 function select(){
@@ -569,7 +598,7 @@ function select(){
   el('markers').textContent='';
  }
  reset();graph(el('guides'),3000,marks);
- if(!opt||ports.disabled){document.querySelector('header button').hidden=true;el('signal').textContent='Activate a '+(ardop?'ARDOP HF':mercury?'Mercury HF':'Dire Wolf')+' profile in Communication ports, then refresh.';el('conn').textContent='Offline';return}
+ if(!opt||ports.disabled){document.querySelector('header button').hidden=true;el('signal').textContent='Activate '+(ardop?'an ARDOP HF':mercury?'a Mercury HF':'a Dire Wolf')+' profile in Communication ports, then refresh.';el('conn').textContent='Offline';return}
  document.querySelector('header button').hidden=false;
  el('signal').textContent=run?'Connecting…':'Stream paused';
  if(run)poll(version);
@@ -601,7 +630,7 @@ async function readBatch(response){
 }
 function level(peak){
  const db=20*Math.log10(Math.max(peak,1)/32768);
- el('peak').style.width=Math.max(0,100+db*100/72)+'%';clip(peak?db:-120);
+ showPeak('rx',peak?db:null);
 }
 function showRow(){
  rowTimer=undefined;
@@ -640,7 +669,7 @@ async function poll(id){
   // Advance the cursor on receipt. Limit playback lag after a slow request.
   if(m.rows.length)seq=m.rows[m.rows.length-1][0];
   if(!m.live){
-   discardRows();lastClip=-5000;level(0);
+   discardRows();level(0);
    if(!txPreview&&trace)clearSpectrum();
   }
   else if(m.rows.length){
@@ -659,9 +688,10 @@ async function poll(id){
   }
  }catch{
   if(id!==version)return;
+  if(el('conn').textContent!=='Offline'){clearWaterfall();waterfallNoise=null}
   discardRows();delay=3000;el('conn').textContent='Offline';el('signal').textContent='Check port activation and shared audio. Retrying…';
-  renderTelemetry({});lastStatusPoll=-Infinity;lastClip=-5000;
-  clearSpectrum();el('decodeStatus').textContent='Receiver unavailable';el('peak').style.width='0';clip(-120);
+  renderTelemetry({});lastStatusPoll=-Infinity;
+  clearSpectrum();el('decodeStatus').textContent='Receiver unavailable';showPeak('rx',null);
  }finally{
   clearTimeout(abort);
   // Account for HTTP time without starting overlapping requests.
@@ -674,6 +704,6 @@ window.addEventListener('resize',()=>graph(el('guides'),3000,marks));
 window.addEventListener('storage',()=>requestAnimationFrame(()=>graph(el('guides'),3000,marks)));
 refresh();
 window.cotoStream(()=>{run=true;if(ports.length)select()},()=>{
- run=false;halt();if(ports.disabled)return;renderTelemetry({});clearSpectrum();lastClip=-5000;el('signal').textContent='Stream paused';el('decodeStatus').textContent='Paused';el('peak').style.width='0';clip(-120);
+ run=false;halt();if(ports.disabled)return;renderTelemetry({});clearSpectrum();el('signal').textContent='Stream paused';el('decodeStatus').textContent='Paused';showPeak('rx',null);
 });
 })();

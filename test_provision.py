@@ -117,6 +117,15 @@ class Identity(unittest.TestCase):
         self.enterContext(patch.object(p,'update_remote',side_effect=remote))
         self.enterContext(patch.object(p.time,'sleep'))
         health=self.enterContext(patch.object(p,'health',return_value=dict(handshake=True,address=True,routing=True)))
+        # Isolate this fixture even if the test host has a real wg44.
+        device=root/'wg44'
+        self.enterContext(patch.object(p,'Path',side_effect=lambda path:
+            device if path=='/sys/class/net/wg44' else Path(path)))
+        device.mkdir()
+        with self.assertRaisesRegex(ValueError,'unmanaged interface'):
+            p.apply(p.parse(profile()))
+        self.assertFalse(p.CONF.exists())
+        device.rmdir()
         p.apply(p.parse(profile()))
         self.assertEqual(p.public(),'44.100.1.8')
         self.assertFalse(p.ADMIN.exists())

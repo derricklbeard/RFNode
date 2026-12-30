@@ -95,3 +95,7 @@ body:has(.monitorHead):not(.dw) .link .tile.wide{grid-column:auto}
 @media(max-width:760px){body:has(.monitorHead):not(.dw) .link .tiles{grid-template-columns:repeat(3,minmax(0,1fr))}}
 .dw #modemLog{white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto}
 .dw #snrPlot{height:124px;margin-top:10px}
+
+.wf #receiveAdvice{margin:8px 0 12px;padding:6px 10px;border-left:2px solid var(--accent,var(--c76e6bf));color:var(--text,var(--ceef6f6));font:13px/1.5 var(--mono,Consolas,monospace);overflow-wrap:anywhere}
+.wf #receiveAdvice strong{color:var(--accent,var(--c76e6bf));white-space:nowrap}
+.wf.off #receiveAdvice{display:none}

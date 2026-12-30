@@ -1,0 +1,84 @@
+--- a/audioio/audioio.c
++++ b/audioio/audioio.c
+@@ -153,6 +153,25 @@
+ /* Startup auto-probe mode: ALSA opens use SND_PCM_NONBLOCK while true so a
+  * busy exclusive PCM fails immediately instead of blocking pthread_join(). */
+ static _Atomic bool s_probing = false;
++
++/* Final shutdown only. Shared USB PCMs may not support pause.
++ * Drop immediately, then close. Never resume or drain on exit. */
++static void finish_audio(const ffaudio_interface *audio, ffaudio_buf *b, const char *component)
++{
++#if defined(AUDIOIO_ALSA_PULSE)
++    if (audio == &ffalsa) {
++        extern int coto_alsa_finish(ffaudio_buf *);
++        int result = coto_alsa_finish(b);
++        if (result < 0)
++            HLOGE(component, "ALSA shutdown drop failed: %d", result);
++        return;
++    }
++#endif
++    if (audio->stop(b) != 0)
++        HLOGE(component, "ffaudio.stop: %s", audio->error(b));
++    if (audio->clear(b) != 0)
++        HLOGE(component, "ffaudio.clear: %s", audio->error(b));
++}
+ 
+ void audioio_set_probing(bool probing)
+ {
+@@ -2003,14 +2022,8 @@
+      * all the while.  The drain saved nothing: this loop ends as soon as
+      * mercury_stop is set, frame in flight or not, so the rest of the ring is
+      * dropped regardless and the device holds at most its last period.
+-     * stop() pauses and closing the PCM drops that. */
+-    r = audio->stop(b);
+-    if (r != 0)
+-        HLOGE("audio-play", "ffaudio.stop: %s", audio->error(b));
+-
+-    r = audio->clear(b);
+-    if (r != 0)
+-        HLOGE("audio-play", "ffaudio.clear: %s", audio->error(b));
++     * Discard remaining audio before closing the device. */
++    finish_audio(audio, b, "audio-play");
+ 
+ cleanup_play:
+     resamp_rat_free(rat_up);
+@@ -2704,13 +2717,7 @@
+         }
+     }
+ 
+-    r = audio->stop(b);
+-    if (r != 0)
+-        HLOGE("audio-cap", "ffaudio.stop: %s", audio->error(b));
+-
+-    r = audio->clear(b);
+-    if (r != 0)
+-        HLOGE("audio-cap", "ffaudio.clear: %s", audio->error(b));
++    finish_audio(audio, b, "audio-cap");
+ 
+     free(buffer_output);
+     free(buffer_downsampled);
+--- a/audioio/ffaudio/ffaudio/alsa.c
++++ b/audioio/ffaudio/ffaudio/alsa.c
+@@ -435,6 +435,21 @@
+ 	return 0;
+ }
+ 
++int coto_alsa_finish(ffaudio_buf *b)
++{
++    if (!b || !b->pcm)
++        return 0;
++    switch (snd_pcm_state(b->pcm)) {
++    case SND_PCM_STATE_RUNNING:
++    case SND_PCM_STATE_PAUSED:
++    case SND_PCM_STATE_DRAINING:
++    case SND_PCM_STATE_PREPARED:
++        return snd_pcm_drop(b->pcm);
++    default:
++        return 0; /* Already stopped or disconnected. */
++    }
++}
++
+ int ffalsa_stop(ffaudio_buf *b)
+ {
+ 	int r = snd_pcm_state(b->pcm);

@@ -61,12 +61,49 @@ def run(browser):
        d=await load();
        check(d.querySelector('[name=map_comment]').value===comment,'map reload');
       }
+      for(const [name,expected] of [['direwolf','1,800 Hz'],['ardop','1,250–1,750 Hz'],['mercury','350–2,650 Hz'],['xara','125–2,875 Hz']]){
+       const done=new Promise(resolve=>frame.onload=resolve);
+       frame.src=name==='xara'?'/xara/1/':'/'+name;
+       await done;
+       const doc=frame.contentDocument;
+       for(let i=0;i<20&&!doc.getElementById('receiveAdvice');i++)await new Promise(r=>setTimeout(r,25));
+       const row=doc.getElementById('receiveAdvice');
+       check(row&&row.textContent.includes(expected),name+' advice');
+       check(row.nextElementSibling.id===(name==='xara'?'wf-wrap':'plot'),name+' placement');
+       check(row.clientWidth>0&&row.scrollWidth<=row.clientWidth+1,name+' overflow');
+       if(name==='direwolf'){
+        const picker=doc.getElementById('scopePorts');
+        picker.value='6';picker.dispatchEvent(new Event('change'));
+        check(row.textContent.includes('D-FM')&&!row.textContent.includes('SSB'),'stale packet advice');
+       }
+      }
       frame.remove();
      }
      document.body.textContent='PASS';location.replace('/passed');
     })().catch(e=>location.replace('/failed/'+encodeURIComponent(e.message)));
     </script>"""
     pages={'/':test.encode(),'/fixture':dashboard.encode(),'/session.js':(private/'session.js').read_bytes()}
+    # Exercise the actual monitor code offline. Xara normally supplies its own HTML.
+    monitorPages={'direwolf':('hf',300,0),'ardop':('ardop',0,500),'mercury':('mercury',0,2300),'xara':('vara',0,2750)}
+    import re
+    for name,(kind,baud,bw) in monitorPages.items():
+        if name=='xara':
+            page="""<html><head></head><body><header><span id="conn"></span></header>
+            <main><section class="audio"></section><section class="link"></section>
+            <section class="wf"><h2>Waterfall</h2><div id="wf-wrap"><canvas id="wf"></canvas></div>
+            <canvas id="wf-axis"></canvas></section></main></body></html>"""
+        else:
+            page=(private/(name+'.html')).read_text('utf8')
+        page=re.sub(r'<script[^>]*>.*?</script>|<link[^>]*>', '',page,flags=re.S)
+        first=dict(name=name,rf_port=1,band='HF',baud=baud,bandwidth=bw,mode='audio',model='FTX-1',
+            modem='xara500' if name=='xara' else name,interface='internal',rx_only=True)
+        sample=dict(kinds={1:kind,6:'vhf'},active=name,enabled=[name,'fm'],
+            profiles={name:first,'fm':dict(first,name='fm',rf_port=6,band='VHF',baud=1200,modem='direwolf')})
+        mock='<script>window.cotoStream=()=>document.querySelector("header").append(document.createElement("button"));window.fetch=async u=>new Response(JSON.stringify(u==="/radio-api"?'+json.dumps(sample)+':{}));</script>'
+        page=page.replace('<body', '<style>'+(private/'scope.css').read_text('utf8')+'</style><body',1)
+        page=page.replace('</body>',mock+'<script src="/scope.js"></script></body>')
+        pages['/xara/1/' if name=='xara' else '/'+name]=page.encode()
+    pages['/scope.js']=(private/'scope.js').read_bytes()
     reports=[]
     finished=threading.Event()
     class Handler(http.server.BaseHTTPRequestHandler):
@@ -102,7 +139,7 @@ def run(browser):
                     finished.wait(16)
                     assert '/passed' in reports,(reports[-10:],proc.poll())
                 finally:proc.terminate()
-            print('Rendered station dashboard passed desktop and mobile checks')
+            print('Station dashboard and monitor notes passed desktop and mobile checks')
         finally:server.shutdown()
 
 if __name__=='__main__':run(sys.argv[1])

@@ -265,6 +265,20 @@ hardware before signing a replacement. The original pinned binary retains
 its original retry interval. For a new factory image, reconcile the tested
 binary hash in BUILD_INPUTS.sha256, coto/build.py and software inventory.
 
+## Mercury shutdown
+
+The optional source patch `patches/mercury-alsa-shutdown.patch` targets
+Mercury 1.9.29. Apply it with `git apply` from the unpacked source root,
+alongside the existing COTO loopback and DSP changes. It changes only final
+ALSA capture and playback cleanup. It drops an active stream before closing
+the device, since some shared USB devices reject pause. A failed drop is
+still reported. Normal pause, recovery and other audio backends are unchanged.
+
+The image still uses the pinned executable. Before promoting a replacement,
+compare matched idle, monitoring and paused CPU samples on the Pi. Repeat
+deactivation, cross-port switches, and USB removal. Verify the old process
+exits, its devices are released, and the next profile can capture audio.
+
 ## Modem launch and testing
 
 The profile editor and activation path validate the saved device selection.
@@ -313,6 +327,25 @@ the route query failed or its output could not be read.
 Route changes appear in network history. Only loss of Wi-Fi carrier or a
 usable IPv4 address starts Wi-Fi recovery. Run python3 -B test_linkhealth.py
 for offline route, retry and reboot-guard simulations with mocked commands.
+
+## Receiver setup notes
+
+The note above each waterfall uses the selected audio profile. For the
+FTX-1 on HF, start in DATA-U with DATA SHIFT (SSB) at 1,500 Hz, DSP SHIFT
+centered and WIDTH at 3,200 Hz. The note describes the audio to pass.
+A narrower filter needs verification at both edges. The monitor cannot
+read or change the radio controls. Other radios receive generic guidance.
+
+The 300-baud packet configuration uses 1,600 and 1,800 Hz tones. The same
+waveform carries the same tuning guidance if used for APRS. The 1,200-baud
+FM configuration uses 1,200 and 2,200 Hz. Both have a 1,700 Hz midpoint.
+Select FM channel width for the local system independently of Xara's modem
+width. A profile name never determines a filter setting.
+
+Run `node --test test_advice.cjs` for the waveform table and tab switching.
+Run `python3 -B test_dashboard_offline.py /path/to/firefox` to check the
+rendered notes, hostname limit and map comments at two viewport sizes.
+The Xara fixture supplies the host markup without starting the modem.
 
 ## On-demand receive monitoring
 

@@ -236,6 +236,10 @@ def profile_version():
         version=None
     return version,os.access(XARA,os.X_OK)
 
+def generation():
+    try:return str(DB.stat().st_mtime_ns)
+    except FileNotFoundError:return '0'
+
 def profile_reader():
     """One read-only snapshot per polling loop. Editors always use read_state()."""
     version=state=None
@@ -245,9 +249,14 @@ def profile_reader():
         if current!=version:
             fresh=read_state()
             # If a save raced migration, retry once without caching the result.
-            if current!=profile_version():return read_state()
+            if current!=profile_version():
+                # Do not confirm a racing activation from an unversioned sample.
+                read.generation=''
+                return read_state()
             version,state=current,fresh
+            read.generation=str(version[0][3]) if version[0] else '0'
         return state
+    read.generation=''
     return read
 
 # Service masks are station-wide port settings, independent of radio profiles.
@@ -548,8 +557,10 @@ def supervise():
         child.join()
         child.close()
         (RUN/f'port-{num}').unlink(missing_ok=True)
+        (RUN/f'ardop-{num}').unlink(missing_ok=True)
         for name in ('interface','drive.json','rx.json','tune.json','tx-spectrum.json'):
             (folder(num)/name).unlink(missing_ok=True)
+    last_link=None
     def shutdown(*_):raise SystemExit()
     signal.signal(signal.SIGTERM,shutdown)
     station.ACK.unlink(missing_ok=True)
@@ -564,6 +575,7 @@ def supervise():
                 while station.PAUSE.exists():time.sleep(.05)
                 station.ACK.unlink(missing_ok=True)
             state=profiles()
+            revision=profiles.generation
             wanted=by_port(state)
             for num,(child,name) in list(pool.items()):
                 if not child.is_alive() or wanted.get(num,{}).get('name')!=name:
@@ -579,12 +591,16 @@ def supervise():
                     pool[num]=(child,p['name'])
                 try:lines[num]=(work/'interface').read_text()
                 except OSError:lines[num]=p['name']+' / Starting'
-            for name,body in [('interface',' | '.join(lines.values()) or 'Network only'),('ports.json',json.dumps(lines))]:
-                dest=RUN/name
-                if not dest.exists() or dest.read_text()!=body:
+            # Publish a compact startup snapshot only when something changes.
+            if last_link!=(revision,lines):
+                for name,body in [('interface',' | '.join(lines.values()) or 'Network only'),
+                                  ('ports.json',json.dumps(lines)),
+                                  ('link.json',json.dumps(dict(generation=revision,ports=lines)))]:
+                    dest=RUN/name
                     tmp=dest.with_suffix('.next')
                     tmp.write_text(body)
                     tmp.replace(dest)
+                last_link=revision,lines
             time.sleep(.65)
     finally:
         for num in list(pool):halt(num)
@@ -603,6 +619,7 @@ def worker(num,name):
 
     meter=None
     shared=True
+    retries=0
     rx_meter.put("off")
     listener = radio_tests.listen()
     live_db=None
@@ -610,6 +627,7 @@ def worker(num,name):
     previous=None
     def stop():
         nonlocal meter
+        if child is not None:(RUN/f'ardop-{num}').unlink(missing_ok=True)
         if meter:
             meter.stop()
             meter=None
@@ -638,6 +656,15 @@ def worker(num,name):
             elif changed or (child and child.poll() is not None):
                 stop()
                 if changed:
+                    shared=True
+                    retries=0
+                elif p.get('modem')=='ardop':
+                    # USB enumeration can precede ALSA readiness. A direct retry
+                    # loses the shared PCM and scope socket for the entire session.
+                    retries=min(4,retries+1)
+                    if retries>1:
+                        time.sleep(.25*2**retries)
+                        if profiles()!=state or not safe(state,p):continue
                     shared=True
                 elif shared and p['mode']=='audio':
                     shared=False
@@ -676,6 +703,11 @@ def worker(num,name):
             # Only publish the mode and monotonic time, never profile details.
             running=not missing and child is not None and child.poll() is None
             connected=running and linked(num,station.is_arq(p))
+            # Hint only. Actual link status still requires both established sockets.
+            if running and p.get('modem')=='ardop' and not connected:
+                hint=RUN/f'ardop-{num}'
+                if not hint.exists():hint.touch()
+            if connected:retries=0
             if meter and meter.scope:meter.scope.linked=connected
             mode='-'
             if connected and (not xara(p) or live_db is not None):
@@ -714,6 +746,7 @@ def worker(num,name):
                                       state['station'],verify_test_device)
     finally:
         (RUN/f'port-{num}').unlink(missing_ok=True)
+        (RUN/f'ardop-{num}').unlink(missing_ok=True)
         radio_tests.stop_tune()
         listener.close()
         stop()
@@ -832,7 +865,7 @@ class Handler(BaseHTTPRequestHandler):
         st=state['station']
         names={i:st['port_name_'+str(i)] for i in range(1,7)}
         names.update({i:row['name'] for i,row in enumerate(st['extra_ports'],7)})
-        public.update(kinds=station.kinds(st),names=names,services=service_masks(state))
+        public.update(generation=generation(),kinds=station.kinds(st),names=names,services=service_masks(state))
         self.reply(200,dict(public,rf_port=station.rf_port(active),devices=devices,hardware_templates={'ftx1':ftx1},bands=BANDS,test_token=Handler.test_token,network_status=report))
     def do_POST(self):
         try:fd=radio_tests.radio_lock()
@@ -917,6 +950,11 @@ class Handler(BaseHTTPRequestHandler):
                 if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9 ._+-]{0,39}',new_name) or new_name==DEFAULT['name']:
                     raise ValueError('Supply a valid profile name.')
                 if new_name!=name:rename_profile(state,name,new_name)
+            elif data['action']=='map_comment':
+                # A comment edit must never change reporting, ports or identity.
+                new=station.identity(dict(state['station'],map_comment=data['comment']))
+                if new==state['station']:return self.do_GET()
+                state['station']=new
             elif data['action']=='station':
                 if data.get('token')!=Handler.test_token:raise ValueError('Settings changed. Reload first.')
                 if not (station.PORT_DEFAULTS.keys()|station.PORT_FORMATS.keys())<=data['station'].keys() or not {'sysop','xara_registered_call'}<=data['station'].keys() or not station.MAP_DEFAULTS.keys()<=data['station'].keys():raise ValueError('Reload Station settings before saving.')

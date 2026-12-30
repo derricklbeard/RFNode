@@ -257,6 +257,17 @@ class Station(unittest.TestCase):
         self.apply.assert_not_called()
         self.assertEqual(radios.Handler.test_token,'example')
 
+    def test_comment_round_trip(self):
+        network=copy.deepcopy(self.state['network'])
+        for value in ('Base camp','New site',''):
+            self.assertEqual(self.request('map_comment',comment=value),200,self.last_reply)
+            self.state.update(self.saved[-1])
+            restored=station.migrate(json.loads(json.dumps(self.state)))
+            self.assertEqual(restored['station']['map_comment'],value)
+            self.assertEqual(restored['network'],network)
+            self.assertEqual(b'MAPCOMMENT=' in telnet_users.CONFIG.read_bytes(),bool(value))
+        self.assertEqual(self.request('map_comment',comment='Bad\\nNODECALL=test'),400)
+
     def test_display_only_change(self):
         self.edit(map_precision=4)
         self.assertEqual(self.saved[0]['station']['map_precision'],4)
@@ -751,6 +762,40 @@ class ProfilePolling(unittest.TestCase):
 
     def test_worker_stops_tune_on_usb_loss_and_reconnects(self):
         self.run_xara(True)
+
+    def test_ardop_retries_shared_capture_and_recreates_scope(self):
+        import rx_meter,packet_monitor
+        name='FTX-1 ARDOP HF'
+        self.state['enabled']=[name]
+        self.replace(self.state)
+        (self.root/'p8').mkdir()
+        self.enterContext(patch.multiple(radios,DRIVE_ACK=None,DRIVE_PATH=None,ALSA_CONFIG=None))
+        self.enterContext(patch.multiple(radios.radio_tests,TUNE=None,SOCKET=None))
+        self.enterContext(patch.object(rx_meter,'OUT',None))
+        self.enterContext(patch.object(radios.os,'setsid',create=True))
+        self.enterContext(patch.object(radios.signal,'signal'))
+        self.enterContext(patch.object(radios,'safe',side_effect=[True,False,True,True]))
+        self.enterContext(patch.object(radios,'linked',return_value=False))
+        self.enterContext(patch.object(radios.radio_tests,'listen'))
+        self.enterContext(patch.object(radios.radio_tests,'stop_tune'))
+        self.enterContext(patch.object(packet_monitor,'ModemEvents'))
+        monitor=self.enterContext(patch.object(rx_meter,'Monitor'))
+        processes=[Mock(),Mock(),Mock()]
+        for p in processes:p.poll.return_value=None
+        self.enterContext(patch.object(radios.subprocess,'Popen',side_effect=processes))
+        command=self.enterContext(patch.object(radios,'command',return_value=['fixture']))
+        ticks=[]
+        def tick(listener,profile,running,*args):
+            ticks.append(running)
+            self.assertEqual((self.root/'ardop-8').exists(),running)
+            if len(ticks)==3:processes[1].poll.return_value=1
+            if len(ticks)==4:self.replace(dict(self.state,enabled=[]))
+        self.enterContext(patch.object(radios.radio_tests,'wait_for_test',side_effect=tick))
+        radios.worker(8,name)
+        self.assertEqual(ticks,[True,False,True,True])
+        self.assertEqual([c.args[1] for c in command.call_args_list],[True]*3)
+        self.assertEqual(monitor.call_count,3)
+        self.assertFalse((self.root/'ardop-8').exists())
 
     def run_xara(self,disconnect):
         import rx_meter

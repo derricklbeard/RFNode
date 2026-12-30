@@ -74,7 +74,7 @@ systemctl daemon-reload
 systemctl enable coto-update-recovery.service
 systemctl enable --now coto-software.socket
 systemctl enable --now linbpq.service coto-status.service
-systemctl enable --now coto-provision.socket coto-password.socket coto-telnet.socket coto-safari coto-profiles coto-radio coto-network
+systemctl enable --now coto-provision.socket coto-password.socket coto-stream.socket coto-telnet.socket coto-safari coto-profiles coto-radio coto-network
 systemctl enable --now coto-meter.service coto-usage.socket
 systemctl enable coto-web.service
 systemctl restart coto-web.service

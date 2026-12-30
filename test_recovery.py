@@ -1,4 +1,5 @@
 """Offline Build 29 tests. Only generated credentials, temporary roots and fake services."""
+from email.message import Message
 import base64
 from contextlib import chdir
 import io
@@ -108,8 +109,8 @@ class Build(unittest.TestCase):
             before,route=config.split('location = /coto-relay.ttf {')
             route=route.split('}',1)[0]
             self.assertIn('add_header Cache-Control "no-store" always;',before)
-            self.assertIn('auth_basic "COTO private";',before)
-            self.assertNotIn('auth_basic off',route)
+            self.assertIn('auth_request /_session;',before)
+            self.assertNotIn('auth_request off',route)
             self.assertIn('default_type font/ttf;',route)
             self.assertIn('add_header Cache-Control "private, max-age=86400";',route)
             self.assertIn('add_header X-Frame-Options SAMEORIGIN always;',route)
@@ -246,19 +247,85 @@ class BrowserAccess(unittest.TestCase):
                 entry=(self.handshake(client)+' 1;').encode()
                 self.assertEqual(entry in self.allow.read_bytes().splitlines(),label=='laptop')
 
+    def test_login_scope_expiry_and_stream_revocation(self):
+        import socket,threading,stream_gate
+        from unittest.mock import Mock
+        login=r.login
+        self.enterContext(patch.multiple(login,sessions={},watches={}))
+        def request(path,token='',scope='station.local:',password='synthetic credentials'):
+            h=object.__new__(login.Handler)
+            body=encode(dict(user='coto',password=password)) if path=='login' else b''
+            h.path='/'+path
+            h.headers=Message()
+            for k,v in [('Content-Type','application/json'),('Content-Length',str(len(body))),
+                        ('X-Coto-Token',token),('X-Coto-Scope',scope),('X-COTO-Action',path),
+                        ('Authorization','Basic ignored')]:h.headers[k]=v
+            h.rfile=io.BytesIO(body)
+            h.wfile=io.BytesIO()
+            h.send_header=Mock()
+            h.send_response=Mock()
+            h.end_headers=Mock()
+            if path=='check':h.do_GET()
+            else:h.do_POST()
+            return h.send_response.call_args.args[0],dict(c.args for c in h.send_header.call_args_list)
+        with patch.object(login,'verify',side_effect=lambda u,p:p=='synthetic credentials'):
+            self.assertEqual(request('login',password='wrong')[0],401)
+            status,headers=request('login')
+            self.assertEqual(status,204)
+            cookie=headers['Set-Cookie']
+            for attr in ('__Host-coto=','Secure','HttpOnly','SameSite=Strict','Path=/'):self.assertIn(attr,cookie)
+            token=cookie.split(';')[0].split('=')[1]
+            other=login.issue('station.local:')
+            self.assertEqual(request('check',token)[0],204)
+            self.assertEqual(request('check',token,'192.168.4.33:')[0],401)
+            self.assertEqual(request('check',token,'station.local:serial')[0],401)
+            self.assertEqual(request('check')[0],401)
+            streams=[]
+            for _ in range(2):
+                pairs=[socket.socketpair() for _ in range(3)]
+                for pair in pairs:
+                    for sock in pair:
+                        self.enterContext(sock)
+                        sock.settimeout(2)
+                (owner,watch),(client,front),(back,server)=pairs
+                watch.sendall(f'GET /watch HTTP/1.0\r\nX-Coto-Token: {token}\r\nX-Coto-Scope: station.local:\r\n\r\n'.encode())
+                login.Handler(owner,('127.0.0.1',0),None)
+                owner.close()
+                self.assertEqual(watch.recv(2),b'OK')
+                thread=threading.Thread(target=stream_gate.pump,args=(watch,front,back),daemon=True)
+                thread.start()
+                client.sendall(b'ping')
+                self.assertEqual(server.recv(4),b'ping')
+                server.sendall(b'pong')
+                self.assertEqual(client.recv(4),b'pong')
+                streams.append(thread)
+            self.assertEqual(request('logout',token)[0],204)
+            for thread in streams:
+                thread.join(2)
+                self.assertFalse(thread.is_alive())
+            self.assertEqual(request('check',token)[0],401)
+            self.assertEqual(request('check',other)[0],204)
+            with patch.object(login.time,'monotonic',return_value=login.time.monotonic()+login.TTL+1):
+                self.assertEqual(request('check',other)[0],401)
+
     def test_logout(self):
         from unittest.mock import Mock
         for action,status in [('logout',204),('password',403),('',403)]:
             h=object.__new__(r.login.Handler)
             h.path='/logout'
-            h.headers={'X-COTO-Action':action}
+            token=r.login.issue('test')
+            h.headers=Message()
+            for k,v in [('X-COTO-Action',action),('X-Coto-Token',token),('X-Coto-Scope','test')]:
+                h.headers[k]=v
             h.send_response=Mock()
             h.send_header=Mock()
             h.end_headers=Mock()
             h.wfile=io.BytesIO()
             h.do_POST()
             h.send_response.assert_called_once_with(status)
-            if status==204:h.send_header.assert_any_call('Clear-Site-Data','"cookies", "cache"')
+            self.assertEqual(r.login.authenticated(token,'test'),status!=204)
+            if status==204:h.send_header.assert_any_call('Set-Cookie',r.login.COOKIE+'='+r.login.ATTR+'; Max-Age=0')
+            r.login.revoke(token)
         for page in themes.pages:
             self.assertIn('/session.js',themes.render(SRC/page))
         for name in ('nginx.conf','safari-nginx.conf'):
@@ -274,10 +341,16 @@ class BrowserAccess(unittest.TestCase):
         self.assertEqual(len(links),14)
         for name in ('nginx.conf','safari-nginx.conf'):
             cfg=(SRC/name).read_text(encoding='utf8')
-            self.assertIn('auth_basic_user_file /etc/coto-web/users;',cfg)
-            self.assertNotIn('auth_basic off',cfg)
+            self.assertIn('auth_request /_session;',cfg)
+            self.assertNotIn('auth_basic',cfg)
+            self.assertEqual(re.findall(r'location = (\S+) \{\s*(?:internal;\s*)?auth_request off;',cfg),
+                             ['/signin.html','/_session','/login'])
+            self.assertIn('proxy_pass http://unix:/run/coto-password.sock:/check;',cfg)
+            self.assertIn('proxy_set_header X-Coto-Token $coto_token;',cfg)
+            self.assertIn('proxy_pass http://$xara_backend/$asset;',cfg)
             route=cfg.split('location / {')[-1]
-            self.assertIn('proxy_pass http://127.0.0.1:8008;',route)
+            self.assertIn('proxy_pass http://$bpq_backend$request_uri;',route)
+            self.assertIn('proxy_set_header Cookie $app_cookies;',route)
             self.assertIn('proxy_set_header Authorization "";',route)
             self.assertNotIn('proxy_set_header Cookie "";',route)
             pattern=next(line.strip().split()[0][1:] for line in cfg.splitlines()

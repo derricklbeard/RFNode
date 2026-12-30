@@ -1,6 +1,6 @@
 # Build 29 software updates
 
-Open **Software** on the private dashboard. Opening the panel reads local versions. Only **Check for updates** and an approved download contact the release host. No scheduled internet checks run. A failed or expired catalog leaves installed versions visible and removes update offers. An upstream label is informational. A compatible offer requires the exact installed revision, target and a valid signature.
+Open **Software** on the private dashboard. Opening the panel reads local versions. Only **Check for updates** and an approved download contact the release host. No scheduled internet checks run. A failed or expired catalog leaves installed versions visible and removes update offers. The original developer’s release is informational. Last attempt records a manual check even if the signed catalog is unavailable. Last successful check advances only after verification. Missing release assets, connectivity errors and rejected catalogs have separate messages. A compatible offer requires the exact installed revision, target and a valid signature.
 
 Select **Update** on one component or **Update all compatible**. The approval lists downloads and any reboot requirement. Keep power on. Stop Tune and bench tests and deactivate transmit-capable profiles first. A deferred job requires a fresh approval. Receive-only modem sessions or the terminal may briefly disconnect if their services restart. The worker survives closing the browser. Reopen Software for results. Reboot separately when indicated.
 

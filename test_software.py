@@ -105,6 +105,20 @@ class Updates(unittest.TestCase):
         self.assertTrue(s.summary()['checked'])
         with self.assertRaises(s.Rejected):s.install(req)
 
+    def test_catalog_failure_details(self):
+        from urllib.error import HTTPError,URLError
+        for error,phrase in [(HTTPError('fixture',404,'missing',None,None),'No signed catalog'),
+                             (URLError('fixture'),'internet access'),
+                             (s.Rejected('Signature verification failed'),'Signature verification failed')]:
+            with patch.object(s,'fetch',side_effect=error):
+                s.put(s.STORE/'job',dict(action='check'))
+                s.work()
+            state=s.summary()
+            self.assertTrue(state['attempt'])
+            self.assertIsNone(state['checked'])
+            self.assertFalse(state['valid'])
+            self.assertIn(phrase,state['status']['message'])
+
     def test_invalid_package_signature(self):
         self.catalog['updates'][0]['signature']=self.sign(b'different')
         with self.assertRaisesRegex(s.Rejected,'Signature'):s.install(self.prepare())

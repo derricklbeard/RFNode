@@ -55,10 +55,45 @@ class Identity(unittest.TestCase):
             with self.assertRaises(ValueError):p.parse(profile().replace(a,b))
         with self.assertRaises(ValueError):p.parse(profile(),'44.1.2.3')
 
+    def test_two_input_methods_and_trust(self):
+        state=dict(address='',version='v',admin=False,lan='192.168.2.3')
+        fields=dict(line.split(' = ',1) for line in profile().splitlines() if ' = ' in line)
+        manual=dict(fields,Address='44.100.1.8')
+        del manual['DNS']
+        job=dict(version='v',address='44.100.1.8',action='validate',fields=fields,admin=False)
+        with patch.object(p,'lan',return_value=p.ip.IPv4Interface('192.168.2.3/24')):
+            for client,dest,ok in [('192.168.2.7','192.168.2.3',True),('10.77.0.2','10.77.0.1',False),
+                                   ('44.1.2.3','192.168.2.3',False),('192.168.2.7','44.1.2.3',False),('','',False)]:
+                self.assertEqual(p.trusted_client({'X-Coto-Wifi':client,'X-Coto-Destination':dest}),ok)
+        with patch.object(p,'info',return_value=state),patch.object(p,'check_peer') as peer,patch.object(p,'apply') as apply,patch.object(p,'atomic') as write:
+            for values in (fields,manual):
+                result=p.action(dict(job,fields=values),trusted=True)
+                self.assertNotIn(fields['PrivateKey'],json.dumps(result))
+                peer.assert_called_with(p.parse(profile()))
+            for action in ('apply','replace','validate','reconnect','disable'):
+                with self.assertRaises(p.FieldError):p.action(dict(job,action=action))
+            for field,invalid in [('AllowedIPs','192.168.2.0/24'),('PrivateKey','BAD'),('PostUp','bad'),
+                                  ('Address','44.1.2.3'),('MTU','0'),('Endpoint','127.0.0.1:80'),
+                                  ('PublicKey','x\nPrivateKey=x')]:
+                with self.assertRaises(p.FieldError) as err:
+                    p.action(dict(job,fields=dict(fields,**{field:invalid})),trusted=True)
+                self.assertNotIn(fields['PrivateKey'],str(err.exception))
+            apply.assert_not_called()
+            write.assert_not_called()
+            p.action(dict(job,action='apply'),trusted=True)
+            apply.assert_called_once_with(p.parse(profile()),False)
+            state['address']='44.100.1.8'
+            p.action(dict(job,action='replace',fields=manual),trusted=True)
+            self.assertEqual(apply.call_count,2)
+            with patch.object(p,'CONF') as cfg:
+                cfg.read_bytes.return_value=p.render(p.parse(profile()))
+                p.action(dict(version='v',action='reconnect',admin=False),trusted=True)
+                self.assertEqual(apply.call_count,3)
+
     def test_health(self):
         addr='44.100.1.8'
         with patch.object(p.time,'time',return_value=200),patch.object(p,'run',side_effect=['peer 190','inet '+addr+'/32','dev wg44 table 44077']):
-            self.assertEqual(p.health(addr),dict(address=True,routing=True,handshake=True,external='Not tested'))
+            self.assertEqual(p.health(addr),dict(address=True,routing=True,handshake=True,external='Not tested',age=10))
         self.assertFalse(p.health('')['handshake'])
 
     def test_replace_disable_rollback(self):

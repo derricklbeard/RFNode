@@ -1,4 +1,5 @@
 """On-demand Build 29 updates. Only fixed destinations and commands."""
+import urllib.error
 import base64, contextlib, hashlib, http.server, json, os, platform, re, select
 import shutil, socket, socketserver, subprocess, sys, tempfile, time, urllib.request, zipfile
 from pathlib import Path
@@ -175,6 +176,7 @@ def catalog(envelope):
     return dict(sequence=seq,fingerprint=fingerprint,updates=updates,upstream=upstream,expires=data['expires'])
 
 def check():
+    put(STORE/'attempt',int(time.time()))
     progress('Checking signed catalog')
     with tempfile.TemporaryDirectory(dir=STORE) as tmp:
         path=Path(tmp)/'catalog.json'
@@ -202,7 +204,7 @@ def summary():
     for k,item in rows.items():
         item['upstream']=data['upstream'].get(k,'') if valid else ''
         item['offer']=choices.get(k)
-    return dict(rows=rows,checked=cached.get('checked'),valid=valid,status=status,
+    return dict(rows=rows,attempt=read(STORE/'attempt',cached.get('checked')),checked=cached.get('checked'),valid=valid,status=status,
                 fingerprint=data.get('fingerprint',''),reboot=read(STORE/'reboot')==boot_id())
 
 def room(needed):
@@ -460,6 +462,17 @@ def recover(boot=False):
         progress('Interrupted. Check installed versions and retry.',False)
     (STORE/'job').unlink(missing_ok=True)
 
+def check_failure(exc):
+    if isinstance(exc,urllib.error.HTTPError):
+        if exc.code in (404,410):
+            return 'No signed catalog found at the configured COTO release address. Check with the publisher.'
+        return f'Release server returned HTTP {exc.code}. Retry later.'
+    if isinstance(exc,(urllib.error.URLError,TimeoutError,ConnectionError)):
+        return 'Cannot reach the release server securely. Check internet access and the Pi clock.'
+    if isinstance(exc,Rejected):return 'Catalog rejected. '+str(exc)
+    if isinstance(exc,(ValueError,TypeError,KeyError)):return 'Invalid catalog format. Check with the publisher.'
+    return 'Check failed. Check storage and release availability.'
+
 def work():
     job=read(STORE/'job')
     if not job:return
@@ -469,7 +482,7 @@ def work():
     except Exception as exc:
         if job['action']=='check':
             put(STORE/'failed',True)
-            progress('Latest versions unknown. '+(str(exc) if isinstance(exc,Rejected) else 'Check connection and release availability.'),False)
+            progress('Latest versions unknown. '+check_failure(exc),False)
         elif (STORE/'pending').exists():raise
         elif isinstance(exc,Deferred):progress('Deferred. '+str(exc)+'. Retry when idle.',False)
         elif not read(STORE/'status',{}).get('message','').endswith('rolled back'):

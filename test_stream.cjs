@@ -12,7 +12,7 @@ test('logout leaves related tabs and handles failed requests',async()=>{
  let token=null,status=503;
  const listen=(name,fn)=>{events[name]=fn};
  const document={documentElement:{},addEventListener:listen,getElementById:id=>id==='sign-out'?button:result};
- vm.runInNewContext(source,{document,window:{addEventListener:listen},confirm:()=>true,AbortSignal,
+ vm.runInNewContext(source,{document,Event,window:{addEventListener:listen,dispatchEvent(e){assert.equal(e.type,"coto-signout")}},confirm:()=>true,AbortSignal,
    localStorage:{getItem:()=>token,setItem:(k,v)=>{assert.equal(k,'coto.signout');token=v}},
    location:{replace:url=>departures.push(url)},
    fetch:async(url,options)=>{
@@ -26,7 +26,7 @@ test('logout leaves related tabs and handles failed requests',async()=>{
  assert.equal(departures.length,0);
  status=204;await button.onclick();assert.ok(token);
  events.storage({key:'coto.signout'});events.pageshow({persisted:true});
- assert.deepEqual(departures,['about:blank','about:blank','about:blank']);
+ assert.deepEqual(departures,['/','/','/']);
 });
 
 async function viewer(initial){

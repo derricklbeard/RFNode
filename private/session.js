@@ -2,8 +2,9 @@
 (()=>{
  const key='coto.signout';
  function leave(){
+  window.dispatchEvent(new Event('coto-signout'));
   document.documentElement.hidden=true;
-  location.replace('about:blank');
+  location.replace('/');
  }
  let initial;
  try{initial=localStorage.getItem(key)}catch{}
@@ -16,17 +17,17 @@
   const button=document.getElementById('sign-out');
   if(!button)return;
   button.onclick=async()=>{
-   if(!confirm('Stop Tune first. Sign out and blank all COTO tabs at this address? Your browser may still reuse your login. Close all private windows or quit the browser to finish. Other addresses and devices stay connected.'))return;
+   if(!confirm('Stop Tune first. Sign out all tabs using this session at this address? Other addresses and devices stay connected.'))return;
    button.disabled=true;
    try{
     const response=await fetch('/logout',{method:'POST',headers:{'X-COTO-Action':'logout'},
       cache:'no-store',redirect:'error',signal:AbortSignal.timeout(10000)});
-    if(response.status!==204)throw Error();
+    if(response.status!==204&&response.status!==401)throw Error();
     try{localStorage.setItem(key,String(Date.now()))}catch{}
     leave();
    }catch{
     button.disabled=false;
-    document.getElementById('sign-out-result').textContent='Sign-out unconfirmed. Close all private windows or quit the browser.';
+    document.getElementById('sign-out-result').textContent='Sign-out unconfirmed. Check your connection and try again.';
    }
   };
  });

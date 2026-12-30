@@ -179,14 +179,14 @@ textarea{font:16px monospace;display:block;width:100%;box-sizing:border-box;resi
 <p id="sw-date"></p>
 <button id="sw-check" type="button">Check for updates</button>
 <button id="sw-all" type="button" disabled>Update all compatible</button>
-<p>Only manual checks and downloads use the internet. Upstream versions are informational. Only signed, compatible COTO releases can be installed. Kernel changes require a new image.</p>
+<p>Only manual checks and downloads use the internet. The original developer’s version is for reference. A newer version may still need COTO testing. Only signed, compatible COTO releases can be installed. Kernel changes require a new image.</p>
 <div id="sw-list" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:1em;overflow-wrap:anywhere"></div>
 </details>
 <details id="station"><summary>Station settings</summary>
 <section id="node-access">
 <h3>Local access</h3>
 <p id="local-urls">Loading addresses…</p>
-<label>Hostname<input id="local-host" maxlength="63" autocapitalize="none" spellcheck="false"></label>
+<label>Hostname (max 63 characters)<input id="local-host" maxlength="63" autocapitalize="none" spellcheck="false"></label>
 <p id="local-preview"></p>
 <small>Use letters, numbers and interior hyphens. Choose a name unique on your Wi-Fi. Keep the numeric URL for recovery. The callsign is independent.</small>
 <button type="button" id="rename-node">Change hostname</button>
@@ -196,13 +196,38 @@ textarea{font:16px monospace;display:block;width:100%;box-sizing:border-box;resi
 <p><a href="https://www.ardc.net/44net/" rel="noopener noreferrer" target="_blank">ARDC</a> ·
 <a href="https://portal.ampr.org/" rel="noopener noreferrer" target="_blank">44Net Portal</a> ·
 <a href="https://connect.44net.cloud/" rel="noopener noreferrer" target="_blank">Register / Manage at 44Net Connect ↗</a></p>
-<label>Assigned IPv4 address<input id="public-ip" maxlength="15" autocomplete="off"></label>
-<label>WireGuard configuration file<input type="file" id="peer-file" accept=".conf,.txt"></label>
-<small>Use a single peer with a numeric IPv4 endpoint. COTO manages routing and ignores provider DNS and IPv6. Import a matching file to add or replace an address. Leave empty to reconnect. Public services have separate controls in Network &amp; access.</small>
-<label><input type="checkbox" id="remote-admin"> Allow enrolled Safari clients and the phone VPN over 44Net</label>
-<button type="button" id="connect-44">Apply / Reconnect</button>
+<p><a href="https://connect.44net.cloud/help/" target="_blank" rel="noopener noreferrer">44Net setup guide ↗</a></p>
+<p id="wg-health"></p>
 <button type="button" id="test-44">Test connection</button>
-<button type="button" id="disable-44">Use local only</button>
+<p id="wg-local">Use trusted local Wi-Fi to configure WireGuard.</p>
+<div id="wg-editor" hidden>
+<p>Keep all three email attachments private. The QR code and MikroTik file are for other clients. COTO reads the wg-quick file in this browser. Validate and Apply send the settings directly to this Pi over local HTTPS. Only Apply or Replace stores the private key on the Pi. COTO never sends it to a registration service.</p>
+<label>Setup method<select id="wg-method"><option value="file">Import wg-quick file (recommended)</option><option value="manual">Enter fields manually</option></select></label>
+<div id="wg-import"><label>Browse for wg-quick file (.conf)<input type="file" id="peer-file" accept=".conf"></label>
+<small>Choose the wg-quick attachment from 44Net Connect. Review the fields below.</small></div>
+<p id="wg-instructions" hidden>Open the wg-quick attachment in a local text editor. Copy each value after the equals sign into the matching field. Avoid cloud clipboards and clipboard history. Clear your clipboard afterwards.</p>
+<div id="wg-values">
+<h4>[Interface]</h4>
+<label>Address · assigned 44Net IPv4 address<input id="public-ip" maxlength="15" autocomplete="off"></label>
+<label>PrivateKey · your private key<input type="password" id="wg-private" maxlength="64" autocomplete="off" spellcheck="false"></label>
+<label>MTU · default 1380<input id="wg-mtu" inputmode="numeric" maxlength="4"></label>
+<h4>[Peer]</h4>
+<label>PublicKey · server public key<input id="wg-peer" maxlength="64" autocomplete="off" spellcheck="false"></label>
+<label>Endpoint · server IPv4 address and port<input id="wg-endpoint" placeholder="IPv4:port" autocomplete="off" maxlength="21"></label>
+<label>AllowedIPs · default route<input id="wg-routes" maxlength="64"></label>
+<label>PersistentKeepalive · seconds (default 20)<input id="wg-keep" inputmode="numeric" maxlength="3"></label>
+</div>
+<p>Use the IPv4 portion of Address without the slash or prefix. COTO uses one peer, manages IPv4 routing and leaves Wi-Fi DNS unchanged. Provider DNS and optional link-local IPv6 settings are ignored. Scripts and additional peers are unsupported.</p>
+<label><input type="checkbox" id="remote-admin"> Allow enrolled Safari clients and the phone VPN over 44Net</label>
+<small>Off by default. Public services are controlled separately in Network &amp; access. Reconnect uses the saved key and applies the remote access selection.</small>
+<p>Validate checks without connecting. For privacy, submitting clears the fields. Import or enter them again after validation. Apply and Replace also validate before connecting.</p>
+<button type="button" id="validate-44">Validate settings</button>
+<button type="button" id="connect-44">Apply / Connect</button>
+<button type="button" id="replace-44">Replace configuration</button>
+<button type="button" id="cancel-44">Clear fields</button>
+<button type="button" id="reconnect-44">Reconnect with saved settings</button>
+<button type="button" id="disable-44">Disable 44Net / Use local only</button>
+</div>
 <p id="access-result" role="status"></p>
 </section>
 <form id="station-form" method="post" autocomplete="off">
@@ -234,7 +259,10 @@ textarea{font:16px monospace;display:block;width:100%;box-sizing:border-box;resi
 <button id="locate" type="button">Use My Location</button>
 <small>Uses this phone or computer. Only use it at the station. You can also enter coordinates manually and select Coordinates.</small>
 <output id="location-note" role="status"></output>
-<label>Public map comment (optional)<input name="map_comment" maxlength="80"></label>
+<label>Public map comment (optional)<input name="map_comment" maxlength="80" aria-describedby="map-save-note"></label>
+<small id="map-save-note">Use letters, numbers, spaces or . ( ) + / _ - and save before leaving. Save an empty comment to clear it.</small>
+<button type="button" id="save-comment">Save map comment only</button>
+<output id="map-save-result" role="status"></output>
 <div class="beacon-preview" id="map-preview" aria-live="polite"></div>
 <small>Only the selected location and comment are used for the map. Beacons keep the station grid. More decimal places reveal a more precise location.</small>
 <p>SSID 0 omits the suffix. If the generated LinBPQ, BBS, Chat or beacon files change, LinBPQ restarts and sessions disconnect.</p>
@@ -253,7 +281,7 @@ textarea{font:16px monospace;display:block;width:100%;box-sizing:border-box;resi
 <a href="/ardop" target="_blank" rel="noopener">ARDOP Monitor</a>
 </div><h2>Packet network</h2><div class="grid links"><a href="/Node/Ports.html" target="_blank" rel="noopener">Ports</a><a href="/Node/Routes.html" target="_blank" rel="noopener">Routes</a><a href="/Node/Nodes.html" target="_blank" rel="noopener">Nodes</a><a href="/Node/Stats.html" target="_blank" rel="noopener">Statistics</a></div>
 <details id="account"><summary>Account and password</summary>
-<p>The browser can reuse your dashboard login across tabs. On a shared device, use a private window and close all private windows when finished. Changing the password does not close existing terminal connections.</p>
+<p>The browser can reuse your dashboard login across tabs. On a shared device, use a private window and close all private windows when finished. Changing the password signs out all dashboard sessions and closes their terminal streams.</p>
 <form id="change-login" method="post" action="/change-password">
 <input type="hidden" autocomplete="username" value="coto">
 <label>Current password<input type="password" autocomplete="current-password" id="old-pass" maxlength="100" required></label>
@@ -263,7 +291,7 @@ textarea{font:16px monospace;display:block;width:100%;box-sizing:border-box;resi
 <button>Save password</button><output id="pass-result" role="status"></output>
 </form></details>
 <button type="button" id="sign-out">Sign out</button>
-<small>Sign out blanks tabs at this address. The browser may still reuse your login until you close all private windows or quit the browser.</small>
+<small>Sign out ends this session across tabs. Sign out separately on other devices and addresses.</small>
 <output id="sign-out-result" role="status"></output>
 <footer><span id="clock">Waiting for status</span><span id="updated"></span></footer>
 </main><script>
@@ -379,8 +407,17 @@ function showPortNames(values){
   note.textContent=note.hidden?'':'Frequency omitted · 30-character limit';
  }
 }
-let stationDirty=false,requestPending=false;
-function stationEdited(){stationDirty=true}
+let stationDirty=false,requestPending=false,otherEdits=false;
+window.addEventListener('coto-signout',()=>{stationDirty=false});
+window.addEventListener('beforeunload',event=>{
+ if(stationDirty){event.preventDefault();event.returnValue=''}
+});
+function stationEdited(commentOnly=false){
+ stationDirty=true;
+ if(!commentOnly)otherEdits=true;
+ el('save-comment').disabled=otherEdits;
+ put('map-save-result',otherEdits?'Use Save station settings below to save all edits.':'Comment not saved yet.');
+}
 if(location.hash==='#port-plan')location.replace('/communication-ports');
 function renderPorts(data){
  portData=data;
@@ -415,7 +452,7 @@ function setXaraCall(call,owner){
  el('xara-speed').value=owner===base?base:'';
 }
 stationForm.oninput=e=>{
- stationEdited();
+ stationEdited(e.target.name==='map_comment');
  if(e.target.name==='call')setXaraCall(e.target.value,el('xara-speed').value);
  defaultPreview();
 };
@@ -451,13 +488,25 @@ async function stationRequest(data){
   const response=await fetch('/radio-api',data?{method:'POST',headers:{'Content-Type':'application/json','X-COTO-Action':'radio'},body:JSON.stringify(data)}:{cache:'no-store'});
   const result=await response.json();
   if(!response.ok)throw Error(result.error||'Check station settings.');
+  if(data){
+   const expected=data.action==='map_comment'?data.comment:data.station.map_comment;
+   if(result.station.map_comment!==expected.trim())throw Error('Map comment was not confirmed. Review and save again.');
+  }
   showStation(result);
-  stationDirty=false;
+  stationDirty=otherEdits=false;
+  el('save-comment').disabled=false;
+  put('map-save-result',data?(result.station.map_comment?'Map comment saved.':'Map comment cleared.'):'');
   put('station-result',data?'Station settings saved.':'');
   if(data){notifyRadios();refresh()}
- }catch(e){put('station-result',e.message)}
+ }catch(e){put('station-result',e.message);if(data)put('map-save-result',e.message)}
  finally{requestPending=false;el('station-fields').disabled=!stationToken}
 }
+el('save-comment').onclick=()=>{
+ if(otherEdits||locating||requestPending)return;
+ const comment=stationForm.elements.namedItem('map_comment').value.trim();
+ if(confirm((comment?'Save this public map comment?':'Clear the public map comment?')+' Reporting settings stay unchanged. LinBPQ may restart and disconnect sessions.'))
+  stationRequest({action:'map_comment',comment,token:stationToken});
+};
 stationForm.onsubmit=e=>{
  e.preventDefault();
  const s=Object.fromEntries(new FormData(stationForm));
@@ -769,7 +818,7 @@ el('change-login').addEventListener('submit',async event=>{
    const response=await fetch('/change-password',{method:'POST',headers:{'Content-Type':'application/json','X-COTO-Action':'password'},body:JSON.stringify({current:el('old-pass').value,new:next})});
    const data=await response.json();
    put('pass-result',data.message);
-   if(response.ok){form.reset();stopRx();statusEnded=true;clearTimeout(refreshTimer);button.hidden=true;put('updated','Reload to sign in again')}
+   if(response.ok){form.reset();stopRx();statusEnded=true;clearTimeout(refreshTimer);button.hidden=true;try{localStorage.setItem('coto.signout',String(Date.now()))}catch{}location.replace('/')}
  }catch{put('pass-result','Unable to confirm the change. Reload and sign in again.')}
  finally{button.disabled=false}
 })
@@ -777,44 +826,107 @@ el('change-login').addEventListener('submit',async event=>{
 ;(()=>{
  const get=id=>document.getElementById(id),host=get('local-host'),ip=get('public-ip'),file=get('peer-file');
  const out=get('access-result'),admin=get('remote-admin');
- let state,busy=false;
+ let state,busy=false,revision=0,imported=null;
+ const method=get('wg-method'),fields={PrivateKey:'wg-private',MTU:'wg-mtu',PublicKey:'wg-peer',
+  Endpoint:'wg-endpoint',AllowedIPs:'wg-routes',PersistentKeepalive:'wg-keep'};
+ const defaults={MTU:'1380',AllowedIPs:'0.0.0.0/0',PersistentKeepalive:'20'};
+ const actions={'rename-node':'rename','validate-44':'validate','connect-44':'apply','replace-44':'replace',
+  'reconnect-44':'reconnect','disable-44':'disable','test-44':'test'};
  function preview(){get('local-preview').textContent='https://'+host.value.toLowerCase()+'.local/'}
  host.oninput=preview;
+ function clear(){
+  revision++;imported=null;file.value='';ip.value='';
+  for(const [k,id] of Object.entries(fields))get(id).value=defaults[k]||'';
+  const manual=method.value==='manual';
+  get('wg-import').hidden=manual;get('wg-instructions').hidden=!manual;
+  for(const input of get('wg-values').querySelectorAll('input'))input.readOnly=!manual;
+  admin.checked=!!state?.admin;
+ }
  function lock(value){
   busy=value;
-  for(const control of get('node-access').querySelectorAll('input,button'))control.disabled=value||!state;
+  for(const control of get('node-access').querySelectorAll('input,button,select'))control.disabled=value||!state;
+  get('rename-node').disabled=value||!state?.trusted;
+  get('wg-editor').hidden=!state?.trusted;get('wg-local').hidden=!!state?.trusted;
+  get('connect-44').hidden=!!state?.address;
+  for(const id of ['replace-44','reconnect-44','disable-44'])get(id).hidden=!state?.address;
+ }
+ function parseFile(text){
+  if(!text||text.length>8192||/[^\x09\x0a\x0d\x20-\x7e]/.test(text))throw Error('Choose an ASCII wg-quick file up to 8 KiB.');
+  const sections=[['Address','PrivateKey','MTU','DNS'],['PublicKey','Endpoint','AllowedIPs','PersistentKeepalive']];
+  const values={};let section=-1;
+  for(let line of text.split(/\r?\n/)){
+   line=line.trim();if(!line||line.startsWith('#'))continue;
+   if(line.startsWith('[')){
+    if(line!==['[Interface]','[Peer]'][++section])throw Error('Use one Interface followed by one Peer.');
+    continue;
+   }
+   const i=line.indexOf('='),k=line.slice(0,i).trim();
+   if(i<1||!sections[section]?.includes(k)||Object.hasOwn(values,k))throw Error('Unsupported or duplicate setting. Scripts are not accepted.');
+   values[k]=line.slice(i+1).trim();
+  }
+  if(section!==1||!values.AllowedIPs)throw Error('Check Peer and AllowedIPs.');
+  const ips=(values.Address||'').split(',').filter(v=>!v.includes(':'));
+  if(ips.length!==1)throw Error('Use one assigned IPv4 address.');
+  return {address:ips[0].trim().split('/')[0],values};
+ }
+ file.onchange=async()=>{
+  const selected=file.files[0];clear();const id=revision;
+  if(!selected)return;
+  try{
+   if(selected.size>8192)throw Error('Configuration exceeds 8 KiB.');
+   const text=await selected.text();
+   if(id!==revision)return;
+   const parsed=parseFile(text);
+   imported=parsed.values;ip.value=parsed.address;
+   for(const [k,field] of Object.entries(fields))get(field).value=imported[k]??defaults[k]??'';
+   out.textContent='Review the imported settings before applying.';
+  }catch(e){if(id===revision){clear();out.textContent=e.name==='Error'?e.message:'Cannot read the file.'}}
+ };
+ method.onchange=get('cancel-44').onclick=()=>{clear();out.textContent='Fields cleared.'};
+ for(const event of ['pagehide','coto-signout'])window.addEventListener(event,clear);
+ get('station').addEventListener('toggle',()=>{if(!get('station').open)clear()});
+ function display(result){
+  state=result;host.value=result.hostname;preview();
+  get('local-urls').textContent='https://'+result.hostname+'.local/ · https://'+result.lan+'/';
+  get('public-mode').textContent=(result.address?'Configured 44Net address · '+result.address:'Local only')+
+    ' · Remote administration '+(result.admin?'enabled':'disabled');
+  const c=result.checks,mark=v=>v?'confirmed':'failed';
+  get('wg-health').textContent=!result.address?'Tunnel unconfigured. Local access remains available.':
+   'Tunnel '+(!c.address?'unavailable':c.handshake?'connected':c.age==null?'no confirmed handshake':'stale')+
+   ' · Last handshake '+(c.age==null?'unavailable':c.age+' s ago')+' · Address '+mark(c.address)+
+   ' · Routing '+mark(c.routing)+' · External reachability '+c.external;
  }
  async function request(action){
   if(busy)return;
-  const name=host.value.toLowerCase(),address=ip.value.trim();
-  if(action==='rename'&&!confirm('Switch to https://'+name+'.local/ ? Keep https://'+state.lan+'/ for recovery.'))return;
-  if(['apply','disable'].includes(action)&&!confirm('This may disconnect remote sessions. Keep https://'+state.lan+'/ available. Continue?'))return;
-  lock(true);
-  out.textContent=action?'Checking settings…':'';
+  const name=host.value.toLowerCase();
+  if(action==='rename'&&!confirm('Switch to https://'+name+'.local/ ? Keep https://'+state.lan+'/ for recovery.')){clear();return}
+  if(['apply','replace','reconnect','disable'].includes(action)&&!confirm('This may disconnect remote sessions. Keep https://'+state.lan+'/ available. Continue?')){clear();return}
+  lock(true);out.textContent='Checking settings…';
   try{
    const data={action,version:state?.version};
    if(action==='rename')Object.assign(data,{hostname:name,lan:state.lan});
-   if(action==='apply'){
-    const selected=file.files[0];
-    if(selected?.size>8192)throw Error('Configuration is too large.');
-    Object.assign(data,{address,admin:admin.checked,config:selected?await selected.text():''});
+   if(['apply','replace','validate'].includes(action)){
+    if(method.value==='file'&&!imported){out.textContent='Choose the wg-quick file first.';return}
+    data.address=ip.value.trim();
+    data.fields=imported||{Address:data.address};
+    if(!imported)for(const [k,id] of Object.entries(fields))data.fields[k]=get(id).value.trim()||defaults[k]||'';
    }
-   const response=await fetch('/provision',action?{method:'POST',headers:{'Content-Type':'application/json','X-COTO-Action':'provision'},body:JSON.stringify(data)}:{cache:'no-store'});
+   if(['apply','replace','reconnect'].includes(action))data.admin=admin.checked;
+   clear();
+   const body=action?JSON.stringify(data):null;
+   delete data.fields;
+   const response=await fetch('/provision',action?{method:'POST',headers:{'Content-Type':'application/json','X-COTO-Action':'provision'},body,redirect:'error',cache:'no-store'}:{cache:'no-store'});
    const result=await response.json();
-   if(!response.ok)throw Error(result.error);
-   state=result;
-   host.value=result.hostname;preview();
-   ip.value=result.address;admin.checked=result.admin;
-   get('local-urls').textContent='https://'+result.hostname+'.local/ · https://'+result.lan+'/';
-   get('public-mode').textContent=result.address?'Configured 44Net address · '+result.address:'Local only';
-   if(result.checks){
-    const c=result.checks,mark=v=>v?'confirmed':'unconfirmed';
-    out.textContent='Handshake '+mark(c.handshake)+' · Address '+mark(c.address)+' · Routing '+mark(c.routing)+' · External reachability '+c.external;
-   }else out.textContent=result.conflict?'Requested name is in use. Choose a different name.':action?'Settings applied. Use the URLs above.':'';
-  }catch(e){out.textContent=e.message+' Reload to check the current settings.'}
-  finally{file.value='';lock(false)}
+   if(!response.ok){out.textContent=result.error||'Check settings and reload.';return}
+   display(result);
+   out.textContent=result.conflict?'Requested name is in use. Choose a different name.':
+    action==='validate'?'Settings valid. Nothing applied. Re-enter settings to connect.':
+    action==='test'?'Connection checks complete. See tunnel details above.':action?'Settings applied.':'';
+  }catch{out.textContent='Unable to confirm settings. Reload to check the current state.'}
+  finally{clear();lock(false)}
  }
- for(const [id,action] of Object.entries({'rename-node':'rename','connect-44':'apply','disable-44':'disable','test-44':'test'}))get(id).onclick=()=>request(action);
+ clear();lock(false);
+ for(const [id,action] of Object.entries(actions))get(id).onclick=()=>request(action);
  get('station').addEventListener('toggle',()=>{if(get('station').open&&!state)request()});
  if(get('station').open)request();
 })();
@@ -829,15 +941,15 @@ el('change-login').addEventListener('submit',async event=>{
  }
  function render(s){
   state=s;offers=[];list.replaceChildren();
-  el('sw-date').textContent='Last successful check · '+(s.checked?new Date(s.checked*1000).toLocaleString():'Never')+
+  el('sw-date').textContent='Last attempt · '+(s.attempt?new Date(s.attempt*1000).toLocaleString():'None')+' · Last successful check · '+(s.checked?new Date(s.checked*1000).toLocaleString():'Never')+
    (s.valid?'':' · Latest versions unknown')+(s.reboot?' · Reboot required':'');
   for(const [key,row] of Object.entries(s.rows)){
    const card=document.createElement('section'),offer=row.offer;
    function line(tag,text){const x=document.createElement(tag);x.textContent=text;card.appendChild(x);return x}
    line('h3',row.label);
    line('p','Installed · '+row.installed).title=row.revision;
-   line('p','Latest compatible · '+(offer?offer.version:!s.valid||!row.revision?'Unknown':key==='kernel'?'Image only':'No compatible update'));
-   line('small','Upstream · '+(row.upstream||'Unknown'));
+   line('p','Latest compatible · '+(offer?offer.version:!s.valid?'Awaiting verified catalog':!row.revision?'Installed version unavailable':key==='kernel'?'Image only':'No compatible update'));
+   line('small',row.upstream?'Original developer’s release · '+row.upstream:'');
    if(offer){
     offers.push(key);
     line('p',offer.notes+(offer.reboot?' · Reboot required':''));

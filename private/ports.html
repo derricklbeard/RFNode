@@ -141,7 +141,7 @@ async function portRequest(payload){
    starting=null;
    if(n&&payload.action!=='deactivate'){
     const savedAt=Date.now();
-    starting={n,name:payload.name,after:serverSeconds(response),until:savedAt+20000};
+    starting={n,name:payload.name,generation:result.generation,after:serverSeconds(response),until:savedAt+20000};
     feedback(n,'Saved · Waiting for adapter and BPQ link…');
    }else feedback(n,'Saved · '+(n?'Radio disabled.':'All radios disabled.'));
    notifyRadios();
@@ -173,10 +173,14 @@ async function liveStatus(){
  const current=portData,id=++statusVersion;
  if(starting&&(!current.enabled.includes(starting.name)||current.profiles[starting.name].rf_port!==starting.n))starting=null;
  try{
-  const response=await fetch('/status.json',{cache:'no-store',signal:AbortSignal.timeout(6500)});
+  const fast=starting?.generation;
+  const response=await fetch(fast?'/link.json':'/status.json',{cache:'no-store',signal:AbortSignal.timeout(6500)});
   const status=await response.json();
   if(id!==statusVersion||current!==portData||document.hidden)return;
-  if(!response.ok||!Number.isFinite(status.stamp)||Math.abs(serverSeconds(response)-status.stamp)>30)throw Error();
+  if(!response.ok)throw Error();
+  if(fast){
+   if(status.generation!==fast)return;
+  }else if(!Number.isFinite(status.stamp)||Math.abs(serverSeconds(response)-status.stamp)>30)throw Error();
   for(const name of current.enabled){
    const n=current.profiles[name].rf_port,line=status.ports?.[n];
    const pending=starting?.n===n;
@@ -185,10 +189,11 @@ async function liveStatus(){
     if(el('port-feedback').textContent===note.textContent)put('port-feedback','');
     note.textContent='';note.dataset.runtime='';
    }
-   const fresh=(!pending||status.stamp>starting.after)&&line?.startsWith(name+' / ');
+   const fresh=(!pending||fast||status.stamp>starting.after)&&line?.startsWith(name+' / ');
    put('link-'+n,fresh?line:name+' · Waiting for modem status');
    if(pending&&fresh){
     const ready=line.startsWith(name+' / adapter running / ')&&line.includes(' / BPQ linked')&&!line.includes(' / Drive pending');
+    if(!ready&&line.includes(' / adapter running / '))feedback(n,'Adapter running · Waiting for LinBPQ. No need to activate again.');
     if(ready||line.startsWith(name+' / device absent')){
      feedback(n,ready?'Adapter running · BPQ linked.':'Saved · Device absent. Check the interface.');
      starting=null;
@@ -203,7 +208,7 @@ async function liveStatus(){
     feedback(starting.n,'Saved · Startup unconfirmed. Check device and link status.');
     starting=null;
    }
-   refreshTimer=setTimeout(liveStatus,starting?2000:15000);
+   refreshTimer=setTimeout(liveStatus,starting?.generation?750:starting?2000:15000);
   }
  }
 }

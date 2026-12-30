@@ -1,0 +1,8 @@
+[Unit]
+Description=COTO authenticated WebSocket relay
+[Socket]
+ListenStream=/run/coto-stream.sock
+SocketMode=0660
+SocketGroup=www-data
+[Install]
+WantedBy=sockets.target

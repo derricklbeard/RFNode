@@ -47,9 +47,9 @@ The root-only local signing key stays on the Pi so DHCP changes and renames can 
 
 ### Optional 44Net
 
-Station settings starts in Local only mode. Use Register / Manage to obtain a provider assignment, then enter the assigned address and import the matching WireGuard configuration. An ISP address is not a 44Net assignment. Supported input is one IPv4 assignment and one numeric IPv4 endpoint, a private key, peer public key and default AllowedIPs. The importer tolerates a link-local IPv6 address and IPv6 default, ignores DNS and uses IPv4 policy routing. Hooks and additional routes are rejected.
+Station settings starts in Local only mode. Use Register / Manage to obtain a provider assignment, then import the wg-quick .conf attachment or copy the matching Interface and Peer fields manually on trusted Wi-Fi. Keep all three attachments private. Validation does not apply changes. Re-enter the settings after validating or apply directly with the same checks. An ISP address is not a 44Net assignment. Supported input is one IPv4 assignment and one numeric IPv4 endpoint, a private key, peer public key and default AllowedIPs. The importer tolerates a link-local IPv6 address and IPv6 default, ignores DNS and uses IPv4 policy routing. Hooks and additional routes are rejected.
 
-Apply / Reconnect checks a recent handshake, the interface address and the selected policy route. An unsuccessful change attempts to restore the prior configuration. Test connection does not probe external services. Public status, Telnet, map reporting and peers remain separate settings. Remote administration needs explicit opt-in and separately enrolled credentials. Reimport the phone profile after replacing its endpoint. Use local HTTPS when disabling or changing a tunnel. No provider credentials belong in Git.
+Applying, replacing or reconnecting checks a recent handshake, the interface address and the selected policy route. An unsuccessful change attempts to restore the prior configuration. Test connection does not probe external services. Public status, Telnet, map reporting and peers remain separate settings. Remote administration needs explicit opt-in and separately enrolled credentials. Reimport the phone profile after replacing its endpoint. Use local HTTPS when disabling or changing a tunnel. No provider credentials belong in Git.
 
 The builder verifies the private directory against `runtime_manifest.py`
 before generating assets. Keep backups and extra service files outside
@@ -157,18 +157,22 @@ paths and queries and accepts only GET and HEAD. Setup hotspot HTTP and
 public 44Net status use separate listeners. A new image generates a new
 local certificate authority, which a browser may need to trust separately.
 
-The local dashboard uses HTTP Basic authentication over HTTPS. Remote access
-also requires a trusted client certificate whose serial is on the enrollment
-list. A browser may share login state across tabs. For a shared computer,
-use a private window and close all private windows when finished. An existing
-terminal connection can outlive a password change.
+Sign in explicitly over HTTPS with the dashboard username and password.
+The Pi keeps a revocable session in memory for up to 12 hours. The host-only
+session cookie is Secure, HttpOnly and SameSite Strict. Remote access also
+requires an enrolled client certificate. Sessions are scoped to the hostname
+or IP and, for remote access, the client certificate serial.
 
-Stop Tune before using Sign out. This asks the browser to clear cookies,
-cached HTTP credentials and cache, then leaves cooperating tabs at the
-same address in this browser profile. Use each address separately.
-The device certificate stays enrolled. Browsers differ in how they clear
-credentials. Close all private windows or quit the browser on shared
-devices, especially when storage is disabled or a tab is unresponsive.
+Stop Tune before signing out. Sign out revokes that session, including its
+terminal and Xara streams, and returns cooperating tabs to the sign-in page.
+Other sessions and device enrollments are independent. Sign out separately
+at each address. Changing the password invalidates all dashboard sessions.
+On shared devices use a private window and close it when finished.
+
+Install both nginx configurations, the sign-in page, session and stream
+helpers, systemd units and dashboard assets together. The standard image
+setup enables the two sockets. This requires nginx with auth_request.
+Verify both listeners with nginx -t and a hardware login before rollout.
 
 Each LAN enrollment link expires independently after ten minutes. A failed
 device change rolls back the allowlist and registry on handled errors.
@@ -242,6 +246,24 @@ the configured IPv4 address and UDP port together for each active neighbor.
 Run `python3 -B test_continuity.py -v` with Python 3.11+ for temporary station
 fixtures, simulated modem and LinBPQ operations, and a loopback TCP relay test.
 The test uses ephemeral local ports and fake UDP transports.
+
+## Local ARDOP startup
+
+Communication ports checks the supervisor snapshot during activation and
+confirms both sockets for ARQ modems. An ARDOP restart retries shared capture
+so the monitor remains available. The worker publishes a short-lived presence
+file while the ARDOP process runs. It is only a retry hint.
+
+The optional LinBPQ source correction is in `patches/linbpq-ardop-ready.patch`.
+It applies to the COTO services source for 6.0.26.1 based on
+`228047d76f410e13a564fb00787516f69b96ff44`. In a disposable copy of that
+source tree, normalize src/ARDOP.c to LF, apply the patch with `git apply`
+and run the existing ARM64 build script with its documented dependencies.
+The change shortens retries only for local COTO-managed ARDOP ports. Confirm
+both socket connections, receive-only behavior and terminal continuity on
+hardware before signing a replacement. The original pinned binary retains
+its original retry interval. For a new factory image, reconcile the tested
+binary hash in BUILD_INPUTS.sha256, coto/build.py and software inventory.
 
 ## Modem launch and testing
 

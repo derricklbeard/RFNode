@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="referrer" content="no-referrer"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sign in to COTO</title>
+<style>
+body{background:#0b1820;color:#eef6f6;font:16px monospace;margin:12vh auto;padding:1rem;max-width:24rem}
+form{background:#132a36;border-left:3px solid #76e6bf;padding:1.5rem}
+h1{font-size:1.4rem;color:#76e6bf}
+input,button{box-sizing:border-box;width:100%;font:inherit;padding:.8rem;margin:.5rem 0 1rem;background:#0b1820;border:1px solid #9eb7c2;color:inherit}
+button{background:#76e6bf;color:#0a2a29;cursor:pointer;font-weight:bold}
+</style>
+<form method="post" action="/login">
+<h1>COTO dashboard</h1>
+<label>Username<input id="user" autocomplete="username" value="coto" required></label>
+<label>Password<input id="password" autocomplete="current-password" type="password" maxlength="100" required autofocus></label>
+<button>Sign in</button><output role="status"></output></form>
+<script>
+const form=document.querySelector('form'),button=form.querySelector('button'),message=form.querySelector('output');
+form.onsubmit=async event=>{
+ event.preventDefault();
+ if(button.disabled)return;
+ button.disabled=true;
+ const password=document.getElementById('password');
+ try{
+  const body=JSON.stringify({user:document.getElementById('user').value,password:password.value});
+  password.value='';
+  const response=await fetch('/login',{method:'POST',cache:'no-store',redirect:'error',
+   headers:{'Content-Type':'application/json','X-COTO-Action':'login'},body});
+  if(response.status===204){location.reload();return}
+  message.textContent=response.status===401?'Check the username and password.':'Sign-in unavailable. Wait a moment and retry.';
+ }catch{message.textContent='Check the connection and retry.'}
+ finally{button.disabled=false}
+};
+</script></html>

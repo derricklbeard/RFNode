@@ -42,13 +42,24 @@ function waterfallControls(axis){
  waterfallScale.append(make('span'),make('i'),make('span'));
  label.append(mode);controls.append(label,slider,waterfallScale);
  axis.after(controls);
+ const key='coto.monitor.waterfall';
+ try{
+  const saved=JSON.parse(sessionStorage.getItem(key));
+  if(saved&&Number.isInteger(saved.floor)&&saved.floor>=-130&&saved.floor<=-50){
+   slider.value=saved.floor;
+   mode.value=saved.manual?'manual':'auto';
+  }
+ }catch{}
  const update=()=>{
   slider.hidden=mode.value==='auto';
   manualFloor=slider.hidden?null:Number(slider.value);
   scaleWaterfall(Number(waterfallScale.dataset.floor??-100));
   slider.setAttribute('aria-valuetext',slider.value+' dBFS');
  };
- mode.onchange=slider.oninput=update;
+ mode.onchange=slider.oninput=()=>{
+  update();
+  try{sessionStorage.setItem(key,JSON.stringify({manual:!slider.hidden,floor:Number(slider.value)}))}catch{}
+ };
  update();
 }
 function modeGuides(edges){
@@ -93,10 +104,9 @@ function holdSelect(label){
   if(trace){trace.hold.set(trace.live);trace.until.fill(performance.now()+HOLD);queueDraw()}
  }
  let initial;
- try{initial=localStorage.getItem(holdKey)}catch{}
+ try{initial=sessionStorage.getItem(holdKey)}catch{}
  apply(initial);
- picker.onchange=()=>{apply(picker.value);try{localStorage.setItem(holdKey,picker.value)}catch{}};
- window.addEventListener('storage',e=>{if(e.key===holdKey||!e.key)apply(e.newValue)});
+ picker.onchange=()=>{apply(picker.value);try{sessionStorage.setItem(holdKey,picker.value)}catch{}};
  label.append(picker);
 }
 function initSpectrum(){
@@ -121,7 +131,9 @@ function queueDraw(){
 function clearSpectrum(){
  trace=null;
  const c=el('spectrum');
- c.getContext('2d').clearRect(0,0,c.width,c.height);
+ // graph() leaves the CSS pixel transform active. Clear in backing pixels.
+ const ctx=c.getContext('2d');
+ ctx.save();ctx.resetTransform();ctx.clearRect(0,0,c.width,c.height);ctx.restore();
  el('binPeak').textContent='— dBFS';
 }
 function sample(v,span,lines,floor,step,noise){
@@ -682,7 +694,7 @@ async function poll(id){
   // Advance the cursor on receipt. Limit playback lag after a slow request.
   if(m.rows.length)seq=m.rows[m.rows.length-1][0];
   if(!m.live){
-   discardRows();level(0);
+   discardRows();level(0);clearWaterfall();waterfallNoise=null;
    if(!txPreview&&trace)clearSpectrum();
   }
   else if(m.rows.length){

@@ -50,6 +50,7 @@ function page(n){
   render:data=>ctx.portData=data,notifyRadios(){},clearTimeout(){},setTimeout:(fn,d)=>delay=d,
   status:{stamp:100,ports:{[n]:'Test / adapter running / Port '+n+' / BPQ linked'}},
   async fetch(url,opts){
+   if(url==='/link.json')return {ok:true,json:()=>ctx.link};
    if(url==='/status.json')return {ok:true,json:()=>ctx.status};
    if(!opts.method){ctx.checks++;return {ok:true,json:()=>({...state})}}
    posts++;assert.equal(opts.keepalive,true);
@@ -72,4 +73,65 @@ test('timeout, missing device, stale token and dropped response never replay act
  await t.save();await t.advance(2);assert.match(t.note(),/Device absent/);
  t.ctx.reject=true;await t.save();assert.match(t.note(),/Settings changed/);
  t.ctx.drop=true;await t.save();assert.match(t.note(),/Save unconfirmed/);assert.equal(t.posts(),4);assert.equal(t.ctx.checks,2);
+});
+
+test('fresh supervisor generation confirms ARDOP without waiting for dashboard sampler',async()=>{
+ const t=page(8);t.ctx.portData.generation='new';
+ t.ctx.link={generation:'old',ports:t.ctx.status.ports};
+ await t.save();await t.advance(1);assert.match(t.note(),/Waiting/);assert.equal(t.delay(),750);
+ t.ctx.link={generation:'new',ports:{8:'Test / adapter running / Waiting for BPQ'}};
+ await t.advance(1);assert.match(t.note(),/Waiting for LinBPQ/);
+ t.ctx.link.ports=t.ctx.status.ports;
+ await t.advance(1);assert.match(t.note(),/BPQ linked/);assert.equal(t.posts(),1);
+});
+
+const dashboard=read('private/dashboard.html');
+test('rendered scripts parse and hostname limit is visible',()=>{
+ for(const file of ['dashboard','signin','ports','radio','network','telnet','direwolf','ardop','mercury','xara-select']){
+  for(const m of read('private/'+file+'.html').matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)){
+   new vm.Script(m[1],{filename:file});
+  }
+ }
+ assert.match(dashboard,/Hostname \(max 63 characters\)<input id="local-host" maxlength="63"/);
+});
+test('44Net import, manual entry, cancellation and validation use private local requests',async()=>{
+ const start=dashboard.indexOf(';(()=>{',dashboard.indexOf("el('change-login').addEventListener"));
+ const code=dashboard.slice(start,dashboard.indexOf('// Software inventory'));
+ const controls={},jobs=[],events={};
+ const el=id=>controls[id]??={value:'',files:[],addEventListener(){},querySelectorAll:()=>[]};
+ el('station').open=true;el('wg-method').value='file';
+ const state={trusted:true,hostname:'test',lan:'192.168.1.4',version:'1',address:'',admin:false};
+ vm.runInNewContext(code,{document:{getElementById:el},window:{addEventListener:(k,f)=>events[k]=f},
+  confirm:()=>true,fetch:async(url,options)=>{
+   assert.equal(url,'/provision');
+   if(options.body)jobs.push(JSON.parse(options.body));
+   return {ok:true,json:async()=>state};
+  }});
+ await new Promise(r=>setImmediate(r));
+ const body='[Interface]\nAddress = fe80::1/64, 44.1.1.2/24\nPrivateKey = synthetic\n[Peer]\nPublicKey = public\nEndpoint = 44.1.1.1:42\nAllowedIPs = 0.0.0.0/0';
+ async function choose(text){
+  el('peer-file').files=[{size:text.length,text:async()=>text}];
+  await el('peer-file').onchange();
+ }
+ await choose(body);
+ assert.equal(el('public-ip').value,'44.1.1.2');
+ assert.equal(el('wg-private').value,'synthetic');
+ assert.equal(jobs.length,0);
+ await el('validate-44').onclick();
+ assert.equal(jobs[0].action,'validate');
+ assert.equal(jobs[0].fields.PrivateKey,'synthetic');
+ assert.equal(el('wg-private').value,'');
+ for(const extra of ['\n[Peer]','\nPostUp = forbidden','\nEndpoint = 44.1.1.1:42']){
+  await choose(body+extra);assert.equal(el('wg-private').value,'');
+ }
+ await choose(body);el('wg-method').value='manual';el('wg-method').onchange();
+ assert.equal(el('wg-private').value,'');
+ el('public-ip').value='44.1.1.2';el('wg-private').value='manual';
+ await el('connect-44').onclick();
+ assert.equal(jobs[1].fields.PrivateKey,'manual');assert.equal(jobs[1].admin,false);
+ assert.equal(el('wg-private').value,'');
+ for(const event of ['coto-signout','pagehide']){
+  el('wg-private').value='test';events[event]();assert.equal(el('wg-private').value,'');
+ }
+ assert.doesNotMatch(code,/localStorage|sessionStorage|clipboard\./);
 });

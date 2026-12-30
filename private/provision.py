@@ -127,15 +127,18 @@ def guard():
     run('nft','-f','-',stdin=rules(local,public(),ADMIN.exists()))
 
 def health(addr):
-    result=dict(handshake=False,address=False,routing=False,external='Not tested')
+    result=dict(handshake=False,address=False,routing=False,external='Not tested',age=None)
     if not addr:return result
     try:
         lines=run('wg','show','wg44','latest-handshakes').splitlines()
-        result['handshake']=any(0<=time.time()-int(s.split()[-1])<180 for s in lines)
+        stamp=max((int(s.split()[-1]) for s in lines),default=0)
+        age=int(time.time())-stamp
+        if stamp>0 and age>=0:
+            result.update(age=age,handshake=age<180)
         result['address']=addr+'/32' in run('ip','-4','-o','addr','show','dev','wg44').split()
         route=run('ip','-4','route','get','192.0.2.1','from',addr)
         result['routing']='dev wg44' in route and 'table 44077' in route
-    except (ValueError,subprocess.SubprocessError):pass
+    except (OSError,ValueError,IndexError,subprocess.SubprocessError):pass
     return result
 
 import sys, socket, socketserver, select, contextlib
@@ -223,14 +226,20 @@ def update_remote(addr,admin):
         safari.issue(SAF/'server',addr or '127.0.0.1','serverAuth',folder)
         for n in ('leaf.key','leaf.pem'):atomic(SAF/'server'/n,(folder/n).read_bytes())
 
+class FieldError(ValueError):
+    # Only fixed messages from this type may reach the browser.
+    pass
+
+def check_peer(config):
+    own=run('wg','pubkey',stdin=config['key']+'\n')
+    if own==config['peer']:raise FieldError('Use the server public key, not your own.')
+    state=json.loads(STATE.read_bytes())
+    if any(p['ip']==config['addr'] for p in state['network']['peers']):
+        raise FieldError('The assigned address conflicts with an AXUDP peer.')
+
 def apply(config,admin=False):
-    # Keep the old service running until validation and snapshot are complete.
     addr=config['addr'] if config else ''
-    if config:
-        own=run('wg','pubkey',stdin=config['key']+'\n')
-        if own==config['peer']:raise ValueError('Invalid remote peer.')
-        state=json.loads(STATE.read_bytes())
-        if any(p['ip']==addr for p in state['network']['peers']):raise ValueError('Peer address conflict.')
+    if config:check_peer(config)
     run('systemctl','is-active','--quiet','coto-guard')
     previous=snapshot([CONF,PUBLIC,PHONE,ADMIN,SAF/'public.inc',SAF/'server/leaf.key',SAF/'server/leaf.pem'])
     if previous[CONF] and config:validated(previous[CONF])
@@ -263,20 +272,68 @@ def info():
     return dict(conflict=Path('/etc/coto-name-conflict').exists(),hostname=current(),lan=str(lan().ip),address=public(),admin=ADMIN.exists(),
                 version=REV.read_text() if REV.exists() else 'initial')
 
-def action(data):
+def trusted_client(headers):
+    # Nginx replaces both values. The public listener never supplies either.
+    try:
+        local=lan()
+        client=ip.IPv4Address(headers.get('X-Coto-Wifi',''))
+        return (headers.get('X-Coto-Destination')==str(local.ip) and client in local.network
+                and client not in (local.network.network_address,local.network.broadcast_address,local.ip))
+    except (ValueError,OSError,subprocess.SubprocessError):return False
+
+def submission(data):
+    values=data.get('fields')
+    allowed={'Address','PrivateKey','PublicKey','MTU','PersistentKeepalive','Endpoint','AllowedIPs','DNS'}
+    if not isinstance(values,dict) or values.keys()-allowed:
+        raise FieldError('Use one Interface and one Peer. Scripts and extra options are unsupported.')
+    for name,value in values.items():
+        if not isinstance(value,str) or not value.isascii() or not value.isprintable() or len(value)>512:
+            raise FieldError('Check the '+name+' field.')
+    for name in ('PrivateKey','PublicKey'):
+        try:key(values.get(name,''))
+        except ValueError:raise FieldError('Check the '+name+' field.') from None
+    try:assigned=address(data.get('address',''))
+    except (TypeError,ValueError):raise FieldError('Enter the assigned 44Net IPv4 address.') from None
+    for name,low,high in [('MTU',1280,1500),('PersistentKeepalive',1,120)]:
+        value=values.get(name)
+        if value is not None and (not value.isdecimal() or not low<=int(value)<=high):
+            raise FieldError(f'Use {low} to {high} for {name}.')
+    if [v.strip() for v in values.get('AllowedIPs','').split(',')] not in (['0.0.0.0/0'],['0.0.0.0/0','::/0']):
+        raise FieldError('AllowedIPs must contain the default IPv4 route. Only an optional ::/0 may follow.')
+    try:
+        host,port=values.get('Endpoint','').split(':')
+        remote=ip.IPv4Address(host)
+        if not remote.is_global or remote.is_multicast or host==assigned or not port.isdecimal() or not 1<=int(port)<=65535:
+            raise ValueError()
+    except ValueError:raise FieldError('Check Endpoint. Use a public IPv4 address and port.') from None
+    def section(names):
+        return ''.join(k+' = '+values[k]+'\n' for k in names if k in values)
+    text='[Interface]\n'+section(['PrivateKey','Address','MTU','DNS'])+'[Peer]\n'+section(['PublicKey','Endpoint','AllowedIPs','PersistentKeepalive'])
+    try:return parse(text,assigned)
+    except ValueError:raise FieldError('Check Interface Address and DNS. The IPv4 address must match the assigned address.') from None
+
+def action(data,*,trusted=False):
     state=info()
     if not isinstance(data,dict) or data['version']!=state['version']:raise ValueError('Refresh settings first.')
     op=data['action']
     if op=='test':return dict(state,checks=health(state['address']))
+    if not trusted:raise FieldError('Use trusted local Wi-Fi to change these settings.')
+    if op=='validate':
+        check_peer(submission(data))
+        return state
     if op=='rename':
         if data['lan']!=state['lan']:raise ValueError('LAN address changed.')
         local_config(data['hostname'])
         Path('/etc/coto-name-conflict').unlink(missing_ok=True)
     elif op=='disable':apply(None)
-    elif op=='apply':
-        if type(data['admin'])!=bool:raise ValueError()
-        config=parse(data['config'],data['address']) if data['config'] else validated(CONF.read_bytes())
-        if config['addr']!=address(data['address']):raise ValueError()
+    elif op in ('apply','replace','reconnect'):
+        if type(data.get('admin'))!=bool:raise ValueError()
+        if bool(state['address'])!=(op!='apply'):raise FieldError('Refresh to check the current connection.')
+        if op=='reconnect':
+            if 'fields' in data or 'config' in data:raise ValueError()
+            config=validated(CONF.read_bytes())
+            if config['addr']!=state['address']:raise ValueError()
+        else:config=submission(data)
         apply(config,data['admin'])
     else:raise ValueError()
     atomic(REV,secrets.token_hex(16).encode())
@@ -294,14 +351,22 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         try:result=info()
         except Exception:return self.respond(503,{'error':'Local network unavailable.'})
-        self.respond(200,result)
+        self.respond(200,dict(result,trusted=trusted_client(self.headers),checks=health(result['address'])))
     def do_POST(self):
         if self.headers.get('X-COTO-Action')!='provision' or self.headers.get_content_type()!='application/json':
             return self.respond(403,{'error':'Use Station Settings.'})
         try:
             size=int(self.headers['Content-Length'])
             if not 1<=size<=12288:raise ValueError()
-            result=action(json.loads(self.rfile.read(size)))
+            trusted=trusted_client(self.headers)
+            data=json.loads(self.rfile.read(size))
+            if not trusted and (not isinstance(data,dict) or set(data)!={'action','version'} or data['action']!='test'):
+                return self.respond(403,{'error':'Use trusted local Wi-Fi.'})
+            result=action(data,trusted=trusted)
+            result['trusted']=trusted
+            if 'checks' not in result:result['checks']=health(result['address'])
+        except FieldError as exc:
+            return self.respond(400,{'error':str(exc)})
         except Exception:
             return self.respond(400,{'error':'Change unconfirmed. Refresh, check name conflicts, address, keys and peer connectivity.'})
         self.respond(200,result)

@@ -1,0 +1,63 @@
+--- a/src/ARDOP.c
++++ b/src/ARDOP.c
+@@ -60,6 +60,32 @@
+ #include "bpq32.h"
+ 
+ #include "tncinfo.h"
++
++#ifdef LINBPQ
++#include <unistd.h>
++// Only accelerate a locally supervised COTO ARDOP pair. Never probe
++// a single-client modem by opening a second control connection.
++static int CotoArdopReady(struct TNCINFO *TNC)
++{
++	char marker[64];
++	if (TNC->Port < 7 || TNC->Port > 32 || TNC->HostName == NULL ||
++		strcmp(TNC->HostName, "127.0.0.1") != 0 ||
++		ntohs(TNC->destaddr.sin_port) != 8500 + 2 * TNC->Port)
++		return 0;
++	snprintf(marker, sizeof(marker), "/run/coto-radio/ardop-%d", TNC->Port);
++	return access(marker, F_OK) == 0;
++}
++
++static int CotoArdopRetry(struct TNCINFO *TNC, time_t now)
++{
++	static time_t checked[33];
++	if (TNC->Port < 7 || TNC->Port > 32 || TNC->lasttime >= now ||
++		checked[TNC->Port] == now)
++		return 0;
++	checked[TNC->Port] = now;
++	return CotoArdopReady(TNC);
++}
++#endif
+ 
+ 
+ void hookL4SessionAttempt(struct STREAMINFO * , char * remotecall, char * ourcall);
+@@ -919,7 +945,11 @@
+ 			//	See if time to reconnect
+ 		
+ 			time(&ltime);
+-			if (ltime - TNC->lasttime > 9 )
++			if (ltime - TNC->lasttime > 9
++#ifdef LINBPQ
++				|| CotoArdopRetry(TNC, ltime)
++#endif
++			)
+ 			{
+ 				if (TNC->ARDOPCommsMode == 'T' && TNC->PortRecord->PORTCONTROL.PortStopped == 0)
+ 					ConnecttoARDOP(TNC);
+@@ -2352,7 +2382,13 @@
+ 
+ 	TNC->CONNECTING = TRUE;
+ 
+-	Sleep(3000);		// Allow init to complete 
++#ifdef LINBPQ
++	// A worker may start while the ordinary startup delay is running.
++	for (i = 0; i < 12 && !CotoArdopReady(TNC); ++i)
++		Sleep(250);
++#else
++	Sleep(3000);
++#endif
+ 
+ #ifdef WIN32
+ 	if (strcmp(TNC->HostName, "127.0.0.1") == 0)

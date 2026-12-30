@@ -189,3 +189,34 @@ async function test(){
  for(const modem of ['direwolf','mercury','ardop'])for(const fast of [false,true])await check(modem,fast);
 }
 test().catch(e=>{console.error(e);process.exitCode=1});
+
+// Exercise the real clear routine with a simulated canvas transform left by graph().
+for(const ratio of [.67,.9,1,1.25,2]){
+ let scale=ratio,area;
+ const g={save(){},resetTransform(){scale=1},clearRect(x,y,w,h){area=[x,y,w*scale,h*scale]},restore(){scale=ratio}};
+ const c={width:894,height:199,getContext:()=>g};
+ const ctx={trace:{},el:()=>c};
+ vm.runInNewContext(src.slice(src.indexOf('function clearSpectrum('),src.indexOf('function sample('))+'clearSpectrum()',ctx);
+ assert.equal(ctx.trace,null);assert.deepEqual(area,[0,0,c.width,c.height]);
+}
+function tab(store=new Map()){
+ const selects=[],sliders=[];
+ function make(tag){
+  const el={dataset:{},setAttribute(){},add(){},append(...children){this.firstElementChild=children[0];this.lastElementChild=children.at(-1)}};
+  if(tag==='select')selects.push(el);
+  if(tag==='input')sliders.push(el);
+  return el;
+ }
+ const ctx={window:{},make,Option:class{},sessionStorage:{getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v)}};
+ vm.runInNewContext(src.slice(src.indexOf('let manualFloor='),src.indexOf('function initSpectrum('))+
+   "waterfallControls({after(){}});holdSelect(make('label'))",ctx);
+ return {store,set(floor,hold){
+  selects[0].value='manual';sliders[0].value=floor;sliders[0].oninput();
+  selects[1].value=hold;selects[1].onchange();
+ },get:()=>[ctx.window.cotoWaterfallFloor(-100),Number(selects[1].value)]};
+}
+const left=tab(),right=tab();
+left.set(-112,2);right.set(-86,5);
+assert.deepEqual(left.get(),[-112,2]);assert.deepEqual(right.get(),[-86,5]);
+left.set(-96,1);assert.deepEqual(tab(right.store).get(),[-86,5]);
+assert.deepEqual(tab(left.store).get(),[-96,1]);

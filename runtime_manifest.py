@@ -24,6 +24,10 @@ coto-radio.service
 coto-safari.service
 coto-status.service
 coto-stream.js
+coto-stream.service
+coto-stream.socket
+stream_gate.py
+signin.html
 coto-telnet.service
 coto-telnet.socket
 coto-telnet.sudoers
@@ -59,6 +63,7 @@ safari-nginx.conf
 safari.py
 scope.css
 scope.js
+scope-rates.json
 session.js
 setup.sh
 station.py

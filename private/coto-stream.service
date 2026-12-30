@@ -1,0 +1,14 @@
+[Unit]
+Description=COTO authenticated WebSocket relay
+[Service]
+ExecStart=/usr/bin/python3 -IB /usr/local/lib/coto/stream_gate.py
+User=www-data
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateDevices=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX AF_INET
+IPAddressDeny=any
+IPAddressAllow=localhost
+TasksMax=65
